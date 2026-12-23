@@ -1,0 +1,116 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Store } from '../server/store.mjs';
+import { Room } from '../server/room.mjs';
+import { createApp } from '../server/index.mjs';
+import { blockedReason, inventedNumbers, parseCommand } from '../server/rules.mjs';
+
+const until = async (fn) => { for (let i = 0; i < 400; i++) { if (fn()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`timed out: ${fn}`); };
+const PEOPLE = [{ name: 'Asha R', role: 'Engineer', linkedin: 'https://www.linkedin.com/in/asha', email: null, emailStatus: 'none' }, { name: 'Vik S', role: 'Lead', linkedin: null, email: null, emailStatus: 'none' }];
+
+function setup(t, agent) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobhut-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const store = new Store(dir);
+  const calls = [];
+  const room = new Room(store, { runAgent: async (o) => {
+    calls.push(o.agent);
+    if (agent) { const r = await agent(o); if (r) return r; }
+    const { slug, run } = o;
+    const out = (cards = [], facts = {}) => ({ text: `${o.agent} done`, cards, facts });
+    if (o.agent === 'scout' && run.input.pick) return out([], { opened: { slug: 'acme-dev', company: 'Acme', title: 'Dev', url: run.input.pick.url, location: 'Pune', summary: '- s' } });
+    if (o.agent === 'scout') return out([{ type: 'shortlist', jobs: [{ number: 1, company: 'Acme', title: 'Dev', url: 'https://acme.com/1' }] }]);
+    if (o.agent === 'research') return out([{ type: 'people', people: PEOPLE, status: 'waiting' }]);
+    if (o.agent === 'resume') return out([{ type: 'resume', changes: ['x'], gaps: [], status: 'waiting' }]);
+    if (o.agent === 'email' || o.agent === 'linkedin') {
+      const id = run.input.followUps ? run.input.followUps[0].id : String((await room.tracker('add', '--job', slug, '--person', 'Asha R', '--channel', o.agent)).data);
+      return out([{ type: o.agent, number: 1, entryId: id, person: 'Asha R', ...(run.input.followUps && { followUp: true, done: false }) }]);
+    }
+    return out();
+  } });
+  store.state.resume = { text: 'r', fileName: 'r.pdf', pages: 1 };
+  return { store, room, calls, last: (c) => store.messages(c).at(-1) };
+}
+
+test('the whole pipeline stops at every approval', async (t) => {
+  const { store, room, calls, last } = setup(t);
+  const idle = () => !store.state.runs.length;
+  room.message('main', 'Hey @scout find me jobs'); await until(idle);
+  assert.deepEqual(calls, ['scout']);
+  room.message('main', 'Hey @scout go 9'); assert.match(last('main').text, /1 to 1/);
+  room.message('main', 'Hey @scout go 1'); await until(() => store.thread('acme-dev')?.stage === 'people' && idle());
+  assert.deepEqual(calls, ['scout', 'scout', 'research']);
+
+  room.message('acme-dev', '@resume start'); assert.match(last('acme-dev').text, /Approve the people list first/);
+  room.message('acme-dev', '@email write to them'); assert.match(last('acme-dev').text, /Approve the people list first/);
+  room.approve('acme-dev', { remove: [1] }); await until(() => store.thread('acme-dev').stage === 'resume_review' && idle());
+  assert.deepEqual(store.people('acme-dev').map((p) => p.name), ['Asha R']);
+  assert.throws(() => room.approve('acme-dev', { messageId: 'old' }), /nothing waiting/);
+  assert.ok(!calls.includes('email'));
+
+  room.message('acme-dev', 'approved'); await until(() => store.thread('acme-dev').stage === 'sending' && idle());
+  assert.deepEqual(calls.slice(-2).sort(), ['email', 'linkedin']);
+  await room.message('acme-dev', '@email sent 1');
+  await room.message('acme-dev', '@linkedin sent 1');
+  assert.deepEqual(store.snapshot().tracker.entries.map((e) => e.status), ['sent', 'sent']);
+  await room.message('acme-dev', 'sent 1'); assert.match(last('acme-dev').text, /no unsent emails/);
+
+  await room.message('main', '@email follow-ups'); assert.equal(last('main').text, 'No follow-ups due today.');
+  await room.message('main', '@email follow up with Acme'); assert.match(last('main').text, /today\. Follow up already/);
+  await room.message('main', 'yes'); assert.match(last('main').text, /Follow-ups are ready in 1 thread: Acme/);
+  await room.message('acme-dev', 'sent');
+  assert.equal(store.snapshot().tracker.entries.find((e) => e.channel === 'email').followUps, 1);
+});
+
+test('prep before approval does not unlock the outreach agents', async (t) => {
+  const { store, room, last } = setup(t);
+  store.setThread('acme-dev', { slug: 'acme-dev', company: 'Acme', title: 'Dev', url: 'https://a.com', stage: 'people' });
+  await room.jobStatus('acme-dev', 'interviewing');
+  room.message('acme-dev', '@prep they replied'); await until(() => !store.state.runs.length);
+  room.message('acme-dev', '@email write'); assert.match(last('acme-dev').text, /Approve the people list first/);
+});
+
+test('a failure is shown with a retry, and lost work is found after a restart', async (t) => {
+  let broken = true;
+  const { store, room, last } = setup(t, () => { if (broken) throw new Error('no network'); });
+  room.message('main', 'find jobs'); await until(() => !store.state.runs.length);
+  assert.match(last('main').text, /no network/);
+  broken = false; room.retry(last('main').id); await until(() => !store.state.runs.length);
+  assert.equal(last('main').card.type, 'shortlist');
+  store.state.runs = [{ id: 'x', agent: 'scout', channel: 'main', status: 'working', input: { task: 'x' } }]; store.save();
+  const again = new Store(store.dir); new Room(again);
+  assert.match(again.messages('main').at(-1).text, /app was closed/); assert.equal(again.state.runs.length, 0);
+});
+
+test('pages that must stay closed', () => {
+  for (const u of ['https://in.linkedin.com/in/x', 'https://www.naukri.com/j', 'https://linkedin.com./x', 'http://127.0.0.1/', 'http://[::1]/', 'http://localhost:4310', 'http://2130706433/', 'file:///c:/x', 'https://www.glassdoor.co.in/a']) assert.ok(blockedReason(u), u);
+  for (const u of ['https://boards.greenhouse.io/a', 'https://notlinkedin.com/x']) assert.equal(blockedReason(u), null, u);
+});
+test('numbers the resume does not have are caught', () => {
+  const resume = 'Cut latency by 40% for 1,200 users. +91 98765 43210. 2021 - 2023.';
+  assert.deepEqual(inventedNumbers('<style>a{top:77px}</style><p>40% of 1200 users, +919876543210, 2021–2023, don&#39;t</p>', resume), []);
+  assert.deepEqual(inventedNumbers('<p>Cut latency by 60% for 1,200 users</p>', resume), ['60']);
+});
+test('typed commands', () => {
+  const type = (s) => parseCommand(s).type;
+  assert.deepEqual(parseCommand('Hey @scout go 1, 3 and 4'), { type: 'go', mention: 'scout', numbers: [1, 3, 4] });
+  for (const s of ['approved', '@research approved', 'Approve the list', 'looks good!']) assert.equal(type(s), 'approve', s);
+  for (const s of ['approved except Asha', 'not approved', 'go for it', 'looks good but shorten it']) assert.equal(type(s), 'talk', s);
+  assert.equal(type('Hey @email follow-ups'), 'follow-ups'); assert.equal(parseCommand('follow up with Google').company, 'Google');
+  assert.equal(type('sent 1, 2'), 'sent'); assert.equal(type('sent it to the wrong person'), 'talk');
+});
+test('the web server only talks to this page', async (t) => {
+  const { store, room } = setup(t);
+  const server = createApp(store, room).listen(0, '127.0.0.1'); t.after(() => server.close());
+  await new Promise((r) => server.once('listening', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (url, body, headers) => fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  assert.equal((await fetch(`${base}/api/state`)).status, 200);
+  assert.equal((await post('/api/messages', { text: 'hi' }, { origin: 'https://evil.com' })).status, 403);
+  assert.equal((await fetch(`${base}/api/jobs/..%2f..%2fx/resume.pdf`)).status, 404);
+  const r = await fetch(`${base}/api/resume`, { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: 'hello' });
+  assert.match((await r.json()).error, /not a PDF/);
+});
