@@ -114,7 +114,7 @@ function Review({ card }) {
     <div className={`card${old ? ' old' : ''}`}>
       <h3>Your resume for this job</h3>
       {bar('Current resume', card.now)}{bar('Tailored (expected)', card.after)}
-      <p><strong>{gain > 0 ? `+${gain} points from tailoring.` : 'Tailoring adds nothing here.'}</strong> {card.advantage}</p>
+      <p><strong>{gain > 0 ? `+${gain} points from tailoring.` : 'Tailoring covers no extra requirements here.'}</strong> {card.advantage}</p>
       <h3>As the person hiring</h3><p>{card.verdict}</p>
       <div className="scroll"><table>
         <thead><tr><th>The job asks for</th><th>Current</th><th>Tailored</th></tr></thead>
