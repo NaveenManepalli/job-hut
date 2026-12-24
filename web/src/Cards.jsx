@@ -29,7 +29,7 @@ function Shortlist({ card, state }) {
   );
 }
 
-const EMAIL = { checked: '✅', unconfirmed: '⚠️ unconfirmed:' };
+const EMAIL = { checked: '✅', unconfirmed: '⚠️ unconfirmed:', posted: 'From the job post:' };
 const Address = ({ p, to }) => (to ? <span>{EMAIL[p.emailStatus]} {to}</span> : <span className="muted">No email found</span>);
 
 function People({ message, card, channel }) {
@@ -46,7 +46,7 @@ function People({ message, card, channel }) {
             <div className="grow">
               <strong>{p.name}</strong>{!p.confirmed && <span className="tag">not confirmed</span>}
               <span className="sub">{p.role}</span><span>{p.note}</span>
-              <span className="links">{p.linkedin && <a href={p.linkedin} target="_blank" rel="noreferrer">LinkedIn</a>}<a href={p.evidence} target="_blank" rel="noreferrer">Source</a><Address p={p} to={p.email} /></span>
+              <span className="links">{p.linkedin && <a href={p.linkedin} target="_blank" rel="noreferrer">LinkedIn</a>}{p.evidence && <a href={p.evidence} target="_blank" rel="noreferrer">Source</a>}<Address p={p} to={p.email} /></span>
             </div>
             {waiting && <button type="button" className="quiet" onClick={() => setOut(out.includes(i) ? out.filter((x) => x !== i) : [...out, i])}>{out.includes(i) ? 'Keep' : 'Remove'}</button>}
           </li>
@@ -69,10 +69,11 @@ function Resume({ message, card, channel }) {
         <div className="grow">
           <h3>What changed</h3><ul>{card.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>
           <h3>Gaps</h3>{card.gaps.length ? <ul>{card.gaps.map((c, i) => <li key={i}>{c}</li>)}</ul> : <p>None found.</p>}
-          {!old && <p className="links"><a href={src} target="_blank" rel="noreferrer">Open the PDF</a><a href={src} download={`resume-${channel}.pdf`}>Download</a><a href={card.url} target="_blank" rel="noreferrer">Apply here with this resume</a></p>}
+          {!old && <p className="links"><a href={src} target="_blank" rel="noreferrer">Open the PDF</a><a href={src} download={`resume-${channel}.pdf`}>Download</a>{card.url && <a href={card.url} target="_blank" rel="noreferrer">Apply here with this resume</a>}</p>}
         </div>
       </div>
       {card.status === 'waiting' && <div className="buttons"><Action className="primary" run={() => send('approve', { slug: channel, messageId: message.id })}>Approve resume</Action><span className="hint">Or reply with what to change.</span></div>}
+      {card.status === 'ready' && <p className="hint">Want something different? Reply with what to change.</p>}
       <Status card={card} />
     </div>
   );
@@ -104,9 +105,30 @@ function Draft({ message, card, channel, state }) {
   );
 }
 
+const SHOWN = { clear: 'Clear', weak: 'Weak', missing: 'Missing' };
+function Review({ card }) {
+  const old = card.status === 'replaced';
+  const gain = card.after - card.now;
+  const bar = (label, n) => <div className="fit"><span>{label}</span><span className="track"><span style={{ width: `${n}%` }} /></span><strong>{n}%</strong></div>;
+  return (
+    <div className={`card${old ? ' old' : ''}`}>
+      <h3>Your resume for this job</h3>
+      {bar('Current resume', card.now)}{bar('Tailored (expected)', card.after)}
+      <p><strong>{gain > 0 ? `+${gain} points from tailoring.` : 'Tailoring adds nothing here.'}</strong> {card.advantage}</p>
+      <h3>As the person hiring</h3><p>{card.verdict}</p>
+      <div className="scroll"><table>
+        <thead><tr><th>The job asks for</th><th>Current</th><th>Tailored</th></tr></thead>
+        <tbody>{card.requirements.map((r, i) => <tr key={i}><td>{r.requirement}{!r.must && <span className="tag">nice to have</span>}{r.evidence && r.now !== 'missing' && <span className="sub">“{r.evidence}”</span>}</td><td className={`fit-${r.now}`}>{SHOWN[r.now]}</td><td className={`fit-${r.after}`}>{SHOWN[r.after]}</td></tr>)}</tbody>
+      </table></div>
+      <p className="hint">The percentage is how much of what the job asks for a recruiter can see in your resume, with must-haves counted double. It is not your chance of being selected.</p>
+      <Status card={card} />
+    </div>
+  );
+}
+
 const Confirm = ({ card }) => (card.status === 'waiting' ? <div className="buttons"><Action className="primary" run={() => send('confirm-follow-up')}>Yes, draft it now</Action></div> : null);
 
-const TYPES = { shortlist: Shortlist, people: People, resume: Resume, confirm: Confirm };
+const TYPES = { shortlist: Shortlist, people: People, resume: Resume, review: Review, confirm: Confirm };
 export function Card(props) {
   const { card } = props.message;
   const C = TYPES[card.type] || Draft;

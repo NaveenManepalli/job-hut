@@ -43,6 +43,8 @@ docker compose up --build
 5. Send the drafts yourself, and mark them as sent.
 6. Set each job's status (Applied, Interviewing, Rejected, Offer) at the top of its thread. **Tracker > Download Excel** gives you every job, link, contact, date and response in one file. It is a copy: download it again after changes, and edits made in Excel don't come back into Job Hut.
 
+**Found a job yourself?** Open **Paste a job** and paste the whole post. You get, in one go: a review of your current resume against what the job asks for, a tailored resume, and an application email to the address in the post. There are no approval stops, and you still send everything yourself. Marking that email as sent also marks the job as applied.
+
 Everything also works by typing:
 
 | Message | What happens |
@@ -62,12 +64,13 @@ Everything also works by typing:
 
 The agents are told these rules, and the server also checks them, so a wrong answer can't get around them:
 
-- The next agent can't start until you approve. Agents can't start each other.
+- In a shortlisted job, the next agent can't start until you approve. A job you paste yourself runs straight through. Agents can't start each other.
 - Agents have no shell and no file access, and never see your API keys.
 - LinkedIn, Indeed, Naukri, Glassdoor and AmbitionBox pages can't be opened.
 - @email starts only when somebody has an email address. Otherwise only LinkedIn notes are written.
 - A connection note is at most 200 characters, LinkedIn's limit for free accounts, and carries your portfolio link if you saved one.
 - An email address is saved only if Hunter returned it or you typed it in the thread. A profile link is saved only if a search showed it.
+- The review's percentages are worked out by code from its requirement table. Each match must quote your real resume, and a missing skill stays missing.
 - A resume must be one page. A number that isn't in your real resume is rejected.
 - Every job search includes a remote search.
 - At most 2 follow-ups per person, and none after a reply or once a job is interviewing, rejected or offered.

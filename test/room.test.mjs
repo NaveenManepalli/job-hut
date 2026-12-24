@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Store } from '../server/store.mjs';
 import { Room } from '../server/room.mjs';
 import { createApp } from '../server/index.mjs';
-import { blockedReason, inventedNumbers, parseCommand } from '../server/rules.mjs';
+import { blockedReason, fitScore, inventedNumbers, parseCommand, reviewProblem } from '../server/rules.mjs';
 
 const until = async (fn) => { for (let i = 0; i < 400; i++) { if (fn()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`timed out: ${fn}`); };
 const PEOPLE = [{ name: 'Asha R', role: 'Engineer', linkedin: 'https://www.linkedin.com/in/asha', email: 'asha@acme.com', emailStatus: 'checked' }, { name: 'Vik S', role: 'Lead', linkedin: null, email: null, emailStatus: 'none' }];
@@ -86,6 +86,43 @@ test('no email address means no email run', async (t) => {
 
   open('nobody', [PEOPLE[1]]); assert.equal(store.thread('nobody').stage, 'sending');
   assert.deepEqual(calls, []); assert.match(last('nobody').text, /No email or LinkedIn link was found for Vik S/);
+});
+
+test('a pasted job goes straight to resume and email, without approvals', async (t) => {
+  const POST = `React developer at Beta. ${'Build web apps. '.repeat(25)}Send your CV to jobs@beta.com`;
+  let contact = [{ name: 'Hiring team', role: 'Contact', email: 'jobs@beta.com', linkedin: null, emailStatus: 'posted' }], n = 0;
+  const { store, room, calls, last } = setup(t, async ({ agent, slug, run, store: s }) => {
+    if (agent === 'scout' && run.input.quick) {
+      const id = `beta-${++n}`; s.writeJob(id, 'people.json', contact);
+      return { text: 'ok', cards: [], facts: { opened: { slug: id, company: 'Beta', title: 'React', url: null, location: '', quick: true, summary: '- s' } } };
+    }
+    if (agent === 'email') return { text: 'ok', facts: {}, cards: [{ type: 'email', number: 1, person: 'Hiring team', emailStatus: 'posted', entryId: String((await room.tracker('add', '--job', slug, '--person', 'Hiring team', '--channel', 'email', '--to', 'jobs@beta.com')).data) }] };
+  });
+  const idle = () => !store.state.runs.length;
+  room.message('main', POST); await until(() => store.thread('beta-1')?.stage === 'sending' && idle());
+  assert.deepEqual(calls, ['scout', 'resume', 'email']);
+  assert.equal(store.lastCard('beta-1', 'resume').card.status, 'ready');
+  room.message('beta-1', 'approved'); assert.match(last('beta-1').text, /nothing to approve/);
+  room.message('beta-1', '@resume shorter please'); await until(idle);
+  assert.equal(store.thread('beta-1').stage, 'sending'); assert.equal(calls.filter((c) => c === 'email').length, 1);
+  await room.message('beta-1', 'sent 1'); assert.equal(store.snapshot().tracker.jobs['beta-1'].status, 'applied');
+
+  contact = []; calls.length = 0;
+  room.quick(POST); await until(() => store.thread('beta-2')?.stage === 'sending' && idle());
+  assert.deepEqual(calls, ['scout', 'resume']); assert.match(last('beta-2').text, /no email address/);
+  assert.throws(() => room.quick('https://www.linkedin.com/jobs/view/1'), /can't be opened/);
+  assert.throws(() => room.quick('react dev'), /too short/);
+  calls.length = 0; room.message('main', `@scout ${POST}`); await until(idle); assert.equal(store.thread('beta-3'), undefined);
+});
+test('a review cannot invent a match, and code does the scoring', () => {
+  const r = (requirement, now, after, evidence = '', must = true) => ({ requirement, now, after, evidence, must });
+  const resume = 'Built APIs in Node.js and\nReact at Demo Labs';
+  const good = [r('Node', 'clear', 'clear', 'Node.js'), r('React', 'weak', 'clear', 'and React at'), r('AWS', 'missing', 'missing', '', false)];
+  assert.equal(reviewProblem(good, resume), null);
+  assert.deepEqual([fitScore(good, 'now'), fitScore(good, 'after')], [60, 80]);
+  assert.match(reviewProblem([r('AWS', 'missing', 'clear')], resume), /cannot add it/);
+  assert.match(reviewProblem([r('AWS', 'clear', 'clear', 'AWS Lambda')], resume), /word for word/);
+  assert.match(reviewProblem([r('Node', 'clear', 'weak', 'Node.js')], resume), /weaker/);
 });
 
 test('prep before approval does not unlock the outreach agents', async (t) => {

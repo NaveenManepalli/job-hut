@@ -94,6 +94,10 @@ export function createApp(store, room) {
     if (typeof text !== 'string' || !text.trim() || text.length > 60_000) throw new UserError('Write a message first.');
     background(room.message(string(channel) || 'main', text.trim()));
   });
+  post('/api/quick', ({ text }) => {
+    if (typeof text !== 'string' || !text.trim() || text.length > 60_000) throw new UserError('Paste the job post first.');
+    room.quick(text.trim());
+  });
   post('/api/approve', ({ slug, messageId, remove }) => room.approve(string(slug), { messageId, remove: Array.isArray(remove) ? remove : [] }));
   post('/api/sent', ({ messageId }) => room.markSent(messageId));
   post('/api/replied', ({ entryId }) => room.markReplied(string(entryId)));

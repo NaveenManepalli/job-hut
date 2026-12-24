@@ -7,6 +7,7 @@ import { Preferences, Welcome } from './Profile.jsx';
 import './styles.css';
 
 const STEPS = [['research', 'Research'], ['people', 'Approve people'], ['resume', 'Resume'], ['resume_review', 'Approve resume'], ['outreach', 'Drafts'], ['sending', 'Send']];
+const QUICK = STEPS.filter(([k]) => ['resume', 'outreach', 'sending'].includes(k));
 const stageAt = (s) => STEPS.findIndex(([k]) => k === s);
 const STATUS = { applied: 'Applied', interviewing: 'Interviewing', rejected: 'Rejected', offer: 'Offer' };
 const needsYou = (t) => t.stage === 'people' || t.stage === 'resume_review';
@@ -26,6 +27,7 @@ function Sidebar({ state, view, go }) {
     <nav className="side" aria-label="Rooms">
       <p className="brand">Job Hut</p>
       {item('main', 'Main channel')}
+      {item('paste', 'Paste a job')}
       {item('profile', 'Resume and preferences')}
       {item('tracker', 'Tracker')}
       <h2>Jobs</h2>
@@ -70,7 +72,7 @@ function Composer({ channel, thread }) {
       {!text && quick.length > 0 && <div className="options">{quick.map((q) => <button type="button" className="chip" key={q} onClick={() => setText(q)}>{q}</button>)}</div>}
       <div className="row">
         <textarea aria-label="Message" rows={Math.min(8, text.split('\n').length)} value={text} onChange={(e) => setText(e.target.value)}
-          placeholder={thread ? 'Reply, or ask for a change' : 'Message @scout, or paste a job link with its description'}
+          placeholder={thread ? 'Reply, or ask for a change' : 'Message @scout, or paste a full job post'}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} />
         <button className="primary" disabled={!text.trim() || busy}>Send</button>
       </div>
@@ -80,7 +82,8 @@ function Composer({ channel, thread }) {
 }
 
 function ThreadHead({ t, state }) {
-  const at = stageAt(t.stage);
+  const steps = t.quick && QUICK.some(([k]) => k === t.stage) ? QUICK : STEPS;
+  const at = steps.findIndex(([k]) => k === t.stage);
   const status = state.tracker.jobs[t.slug]?.status || '';
   return (
     <header className="head">
@@ -89,10 +92,10 @@ function ThreadHead({ t, state }) {
         <select aria-label="Job status" value={status} onChange={(e) => send('job-status', { slug: t.slug, status: e.target.value }).catch((x) => alert(x.message))}>
           <option value="" disabled>Set status</option>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        <a className="button" href={t.url} target="_blank" rel="noreferrer">Apply link</a>
+        {t.url && <a className="button" href={t.url} target="_blank" rel="noreferrer">Apply link</a>}
       </div>
       <p className="sub">{[t.location, t.salary].filter(Boolean).join(' · ')}</p>
-      <ol className="steps">{STEPS.map(([k, v], i) => <li key={k} className={i < at ? 'past' : i === at ? (needsYou(t) || k === 'sending' ? 'now you' : 'now') : ''} aria-current={i === at ? 'step' : undefined}>{v}</li>)}</ol>
+      <ol className="steps">{steps.map(([k, v], i) => <li key={k} className={i < at ? 'past' : i === at ? (needsYou(t) || k === 'sending' ? 'now you' : 'now') : ''} aria-current={i === at ? 'step' : undefined}>{v}</li>)}</ol>
     </header>
   );
 }
@@ -113,6 +116,22 @@ function Channel({ state, channel, go }) {
         <div aria-live="polite">{runs.map((r) => <div className="msg run" key={r.id}><Avatar who={r.agent} busy={r.status === 'working'} /><p className="grow"><strong>{AGENTS[r.agent].name}</strong><span className="sub">{r.activity}</span></p><Action className="quiet" run={() => send('stop', { runId: r.id })}>Stop</Action></div>)}</div>
       </div>
       <Composer key={channel} channel={channel} thread={thread} />
+    </main>
+  );
+}
+
+function PasteJob({ go }) {
+  const [text, setText] = useState('');
+  return (
+    <main className="page">
+      <h1>Paste a job</h1>
+      <p className="lead">Found a job yourself? Paste the whole post, with the link and email address if it has them.</p>
+      <div className="field">
+        <label htmlFor="f-job">Job post</label>
+        <textarea id="f-job" rows={14} value={text} onChange={(e) => setText(e.target.value)} placeholder="Job title, company, description, apply link, email address…" />
+        <p className="hint">You get a review of your current resume for this job, a tailored resume, and an email to the address in the post. LinkedIn, Indeed and Naukri links can't be opened, so paste their text.</p>
+      </div>
+      <Action className="primary" disabled={!text.trim()} run={async () => { await send('quick', { text }); go('main'); }}>Review and write</Action>
     </main>
   );
 }
@@ -147,7 +166,7 @@ function App() {
       {offline}
       <div className="app">
         <Sidebar state={state} view={shown} go={go} />
-        {shown === 'profile' ? <Preferences key={state.room.resume.addedAt} state={state} onSearch={() => go('main')} /> : shown === 'tracker' ? <Tracker state={state} go={go} /> : <Channel state={state} channel={state.threads[shown] ? shown : 'main'} go={go} />}
+        {shown === 'profile' ? <Preferences key={state.room.resume.addedAt} state={state} onSearch={() => go('main')} /> : shown === 'paste' ? <PasteJob go={go} /> : shown === 'tracker' ? <Tracker state={state} go={go} /> : <Channel state={state} channel={state.threads[shown] ? shown : 'main'} go={go} />}
       </div>
     </>
   );

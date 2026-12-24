@@ -98,6 +98,10 @@ code { font-family: Consolas, monospace; font-size: .9em; overflow-wrap: anywher
 .resume-card h3:first-child { margin-top: 0; }
 .draft > p { margin-top: 8px; } .draft .draft-head { display: flex; gap: 10px; margin-top: 0; align-items: flex-start; }
 
+.fit { display: grid; grid-template-columns: 150px 1fr 48px; gap: 10px; align-items: center; margin-top: 6px; } .fit strong { text-align: right; font-variant-numeric: tabular-nums; }
+.track { height: 10px; border-radius: 999px; background: var(--side); overflow: hidden; } .track > span { display: block; height: 100%; border-radius: inherit; background: var(--brand); }
+.fit + p { margin-top: 10px; } .card .scroll { margin-top: 12px; } .fit-clear { color: var(--ok); font-weight: 600; } .fit-weak { color: var(--you); font-weight: 600; } .fit-missing { color: var(--bad); font-weight: 600; }
+
 .composer { padding: 12px 24px 16px; border-top: 1px solid var(--line); background: var(--panel); }
 .composer .row { display: flex; gap: 10px; align-items: flex-end; max-width: 860px; }
 textarea, .field > input, .chips { width: 100%; padding: 8px 11px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); }

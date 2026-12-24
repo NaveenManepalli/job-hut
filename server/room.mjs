@@ -66,6 +66,7 @@ export class Room {
       this.publish(run, out.cards, out.facts);
       const missing = this.missing(run, out);
       if (missing) this.failed(run, missing); else ok = true;
+      if (ok && slug && store.thread(slug).quick && store.thread(slug).stage === 'resume' && out.cards.some((c) => c.type === 'resume')) this.afterQuickResume(slug);
     } catch (e) {
       if (e.cards) this.publish(run, e.cards, e.facts);
       this.failed(run, e.message);
@@ -88,8 +89,12 @@ export class Room {
         for (const m of store.messages(channel)) if (m.card?.type === card.type && m.card.status !== 'approved') { m.card.status = 'replaced'; store.updateMessage(m); }
       }
       if (card.type === 'shortlist') card.status = 'waiting';
+      if (card.type === 'people') card.people = [...store.people(channel).filter((p) => p.emailStatus === 'posted'), ...card.people];
       if (card.type === 'people') { store.writeJob(channel, 'people.json', card.people); store.setThread(channel, { stage: 'people' }); }
-      if (card.type === 'resume') store.setThread(channel, { stage: 'resume_review' });
+      if (card.type === 'resume') {
+        if (store.thread(channel).quick) card.status = 'ready'; // a pasted job has no approval stops
+        else store.setThread(channel, { stage: 'resume_review' });
+      }
       if (['email', 'linkedin'].includes(card.type)) {
         for (const m of store.messages(channel)) if (m.card?.type === card.type && m.card.entryId === card.entryId && !!m.card.followUp === !!card.followUp && !m.card.replaced && !m.card.done) { m.card.replaced = true; store.updateMessage(m); }
       }
@@ -100,9 +105,14 @@ export class Room {
 
   openThread({ summary, ...job }, run) {
     const { store } = this;
-    store.setThread(job.slug, { ...job, stage: 'research', createdAt: new Date().toISOString() });
+    store.setThread(job.slug, { ...job, stage: job.quick ? 'resume' : 'research', createdAt: new Date().toISOString() });
     if (!run.input.pick) store.set({ pendingLink: null });
     store.post({ channel: 'main', from: 'scout', text: `📌 **${job.company} – ${job.title}**`, link: job.slug });
+    if (job.quick) {
+      const [contact] = store.people(job.slug);
+      store.post({ channel: job.slug, from: 'scout', text: `**${job.company} – ${job.title}**\n\n${summary}\n\n${[job.url && `[Job post](${job.url})`, contact ? `Apply to: ${contact.email}` : 'No email address in the post'].filter(Boolean).join(' · ')}\n\n@resume please review my resume for this job, then tailor it.` });
+      return void this.start('resume', job.slug, { quick: true, task: 'Follow A PASTED JOB: review the current resume first with post_review, then tailor it.', expects: 'resume' });
+    }
     store.post({ channel: job.slug, from: 'scout', text: `**${job.company} – ${job.title}**\n\n${summary}\n\n[Job post](${job.url})\n\n@research please research this job.` });
     this.start('research', job.slug, { task: 'Research this job: company summary and people to ask for a referral.', expects: 'people' });
   }
@@ -155,6 +165,8 @@ export class Room {
   // ---- Messages -------------------------------------------------------------------------------
   message(channel, text) {
     const { store } = this;
+    // A long text in the main channel is a pasted job post, unless it is addressed to someone.
+    if (channel === 'main' && text.length >= 300 && store.state.resume && !parseCommand(text).mention) return this.quick(text);
     if (channel !== 'main' && !store.thread(channel)) throw new UserError('That thread does not exist.');
     const posted = store.post({ channel, from: 'you', text });
     try {
@@ -207,13 +219,14 @@ export class Room {
     const cmd = parseCommand(text);
     const gate = { people: 'research', resume_review: 'resume' }[t.stage];
     if (cmd.type === 'approve' && gate && (!cmd.mention || cmd.mention === gate)) return this.approve(slug);
+    if (cmd.type === 'approve' && t.quick) throw new UserError('There is nothing to approve here. Send the email when you like it, or say what to change.');
     if (cmd.type === 'sent' && ['sending', 'outreach'].includes(t.stage)) return this.sentNumbers(slug, cmd);
     if (cmd.type === 'follow-ups' || cmd.type === 'follow-up-company') return this.followUpJob(slug);
     if (cmd.type === 'yes' && this.store.state.pendingFollowUp === slug) return this.confirmFollowUp();
     let agent = cmd.mention || defaultAgent(t.stage, this.store.snapshot().tracker.jobs[slug]?.status === 'interviewing');
     if (agent === 'email' && agentAllowed(agent, t.stage) && !this.canEmail(slug, text)) {
       if (cmd.mention) throw new UserError('Nobody here has an email address, so @email was not started. If you find one, type it here, for example: @email the address of <name> is name@company.com');
-      agent = 'linkedin';
+      agent = t.quick ? 'resume' : 'linkedin';
     }
     if (agent === 'scout') throw new UserError('@scout works in the main channel.');
     if (!agentAllowed(agent, t.stage)) {
@@ -241,30 +254,69 @@ export class Room {
       store.writeJob(slug, 'people.json', people);
       m.card = { ...m.card, people, status: 'approved' };
       store.updateMessage(m);
+      // Asked for on a pasted job: its resume is ready, and its contact has been written to.
+      if (t.quick && store.readJob(slug, 'resume.pdf') !== null) return this.outreach(slug, people.filter((p) => p.emailStatus !== 'posted'), 'You approved the list.');
       store.setThread(slug, { stage: 'resume' });
       this.say(slug, `You approved the list (${people.length} ${people.length === 1 ? 'person' : 'people'}). @resume is next.`);
       return void this.start('resume', slug, { task: 'Tailor the resume to this job.', expects: 'resume' });
     }
     m.card.status = 'approved';
     store.updateMessage(m);
-    const people = store.people(slug);
+    this.outreach(slug, store.people(slug), 'You approved the resume.');
+  }
+
+  /** Draft messages for these people, but only on the channels they can be reached on. */
+  outreach(slug, people, intro) {
+    const { store } = this;
     const names = (list) => list.map((p) => p.name).join(', ');
     const byEmail = people.filter((p) => p.email), byLinkedin = people.filter((p) => p.linkedin), unreachable = people.filter((p) => !p.email && !p.linkedin);
     if (!byEmail.length && !byLinkedin.length) {
       store.setThread(slug, { stage: 'sending' });
-      return void this.say(slug, `You approved the resume. ${people.length ? `No email or LinkedIn link was found for ${names(people)}` : 'There is nobody to message'}, so apply directly: [job post](${t.url}).`);
+      return void this.say(slug, `${intro} ${people.length ? `No email or LinkedIn link was found for ${names(people)}` : 'There is nobody to message'}, so apply directly${this.applyLink(slug)}.`);
     }
-    store.setThread(slug, { stage: 'outreach' });
     const who = [byEmail.length && '@email', byLinkedin.length && '@linkedin'].filter(Boolean);
-    this.say(slug, `You approved the resume. ${who.join(' and ')} ${who.length > 1 ? 'are' : 'is'} drafting now.${byEmail.length ? '' : ' No email addresses were found, so no emails are written.'}${unreachable.length ? ` Skipped, with no email or LinkedIn link: ${names(unreachable)}.` : ''}`);
-    const work = [];
-    if (byEmail.length) work.push(this.start('email', slug, { task: `Draft a referral email for: ${names(byEmail)}. Nobody else has an email address.`, expects: 'email' }));
-    if (byLinkedin.length) work.push(this.start('linkedin', slug, { task: `Draft one connection note each for: ${names(byLinkedin)}. Nobody else has a LinkedIn link.`, expects: 'linkedin' }));
-    Promise.all(work).then((ok) => {
+    this.say(slug, `${intro} ${who.join(' and ')} ${who.length > 1 ? 'are' : 'is'} drafting now.${byEmail.length ? '' : ' No email addresses were found, so no emails are written.'}${unreachable.length ? ` Skipped, with no email or LinkedIn link: ${names(unreachable)}.` : ''}`);
+    this.draft(slug, [
+      byEmail.length && ['email', { task: `Draft a referral email for: ${names(byEmail)}. Nobody else has an email address.`, expects: 'email' }],
+      byLinkedin.length && ['linkedin', { task: `Draft one connection note each for: ${names(byLinkedin)}. Nobody else has a LinkedIn link.`, expects: 'linkedin' }],
+    ].filter(Boolean));
+  }
+
+  applyLink(slug) { const { url } = this.store.thread(slug); return url ? ` with the [job post](${url})` : ''; }
+
+  draft(slug, steps) {
+    const { store } = this;
+    store.setThread(slug, { stage: 'outreach' });
+    Promise.all(steps.map(([agent, input]) => this.start(agent, slug, input))).then((ok) => {
       if (store.thread(slug).stage !== 'outreach') return;
       store.setThread(slug, { stage: 'sending' });
-      if (ok.some(Boolean)) this.say(slug, `Your turn: send the messages you like, then mark them as sent. You can also just apply with the [job post](${t.url}).`);
+      if (ok.some(Boolean)) this.say(slug, `Your turn: send the messages you like, then mark them as sent.${store.thread(slug).url ? ` You can also just apply${this.applyLink(slug)}.` : ''}`);
     });
+  }
+
+  // ---- A job post the user pasted -------------------------------------------------------------
+  /** Straight to review, resume and email: the user chose the job, and the post names who to write to. */
+  quick(text) {
+    const { store } = this;
+    if (!store.state.resume) throw new UserError('Add your resume first. Everything the agents write is based on it.');
+    const link = /https?:\/\/[^\s<>"]+/.exec(text)?.[0].replace(/[.,)]+$/, '');
+    if (text.length < 150) {
+      if (!link) throw new UserError('That is too short to be a job post. Paste the full description, or a link to it.');
+      if (isNoOpenJobSite(link)) throw new UserError("That site can't be opened by the agents. Copy the job description from the page and paste it here, together with the link.");
+    }
+    // "Here is the link" followed by "here is the description" is one job.
+    const before = store.messages('main').findLast((m) => m.from === 'you')?.text;
+    const source = !link && store.state.pendingLink && before?.includes(store.state.pendingLink) ? `${store.state.pendingLink}\n\n${text}` : text;
+    store.post({ channel: 'main', from: 'you', text });
+    this.start('scout', 'main', { quick: true, source, task: 'The user pasted this job post. Follow THE USER PASTED A JOB.' });
+  }
+
+  /** The first tailored resume of a pasted job is done: write to the address in the post, if there is one. */
+  afterQuickResume(slug) {
+    const contacts = this.store.people(slug).filter((p) => p.email);
+    if (contacts.length) return this.draft(slug, [['email', { task: `Write the application email to ${contacts.map((p) => p.name).join(', ')}, the contact in the job post. Follow APPLYING TO A JOB POST.`, expects: 'email' }]]);
+    this.store.setThread(slug, { stage: 'sending' });
+    this.say(slug, `The post has no email address, so no email was written. ${this.store.thread(slug).url ? `Apply${this.applyLink(slug)}, using the resume above.` : ''} If you find an address, type it here: @email write to name@company.com`);
   }
 
   // ---- Tracking -------------------------------------------------------------------------------
@@ -280,6 +332,8 @@ export class Room {
     try { await this.tracker(...(c.followUp ? ['followed-up', '--id', c.entryId] : ['mark', '--id', c.entryId, '--status', 'sent'])); } catch (e) { c.done = false; throw new UserError(e.message); }
     this.store.updateMessage(m);
     this.store.trackerChanged();
+    // Sending the email in the post is how you apply for that job.
+    if (c.type === 'email' && c.emailStatus === 'posted' && !c.followUp && !this.store.snapshot().tracker.jobs[entry.job]) await this.jobStatus(entry.job, 'applied');
     return c;
   }
 

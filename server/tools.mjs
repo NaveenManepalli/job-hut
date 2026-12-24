@@ -4,7 +4,7 @@ import { tool, createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { descriptionFile } from '../scripts/search-jobs.mjs';
 import { slugify } from './store.mjs';
-import { NOTE_LIMIT, emailsIn, shortLink, inventedNumbers, isHttpUrl, isLinkedInProfile, wordCount } from './rules.mjs';
+import { NOTE_LIMIT, emailsIn, fitScore, inventedNumbers, isHttpUrl, isLinkedInProfile, reviewProblem, shortLink, wordCount } from './rules.mjs';
 import { script } from './scripts.mjs';
 
 const reply = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v, null, 1) }] });
@@ -42,7 +42,34 @@ export function toolsFor(agent, ctx) {
   }, async ({ url, company, title }) => (await sh('check-posting', url ? ['--url', url] : ['--company', company || '', '--title', title || ''])).data);
 
   const sets = {
-    scout: () => [
+    scout: () => (run.input.quick ? [
+      checkPosting,
+      define('open_pasted_job', 'Open the thread for the job post the user pasted.', {
+        company: z.string().min(1).describe('"Unnamed company" when the post does not say'), title: z.string().min(1), location: z.string(),
+        applyLink: z.string().nullable().describe('The link to apply, copied exactly, or null'),
+        contactEmail: z.string().nullable().describe('The address to send applications to, copied exactly, or null'),
+        contactName: z.string().nullable().describe('The person named with that address, or null'),
+        description: z.string().optional().describe('Only when the description came from a page you opened: word for word. Leave out when the user pasted it'),
+        summary: z.string().describe('3 to 5 short markdown bullets, including anything the post asks applicants to send'),
+      }, async ({ company, title, location, applyLink, contactEmail, contactName, description, summary }) => {
+        const { source } = run.input;
+        const given = (v) => source.toLowerCase().includes(v.toLowerCase()) || facts.seen(v);
+        if (facts.opened) throw new Error('a thread was already opened in this step');
+        if (applyLink && !(isHttpUrl(applyLink) && given(applyLink))) throw new Error('copy the apply link exactly as the post shows it, or use null');
+        if (contactEmail && !(emailsIn(contactEmail)[0] === contactEmail.toLowerCase() && given(contactEmail))) throw new Error('copy the email address exactly as the post shows it, or use null');
+        const about = description || source;
+        if (about.trim().length < 150) throw new Error('there is no job description yet. Open the link, or ask the user to paste the full post');
+        const base = slugify(`${company} ${title}`);
+        if (!base) throw new Error('the company and title need Latin letters for the folder name');
+        const clash = applyLink && Object.values(store.state.threads).find((t) => t.url === applyLink);
+        if (clash) throw new Error(`this job already has a thread: ${clash.company} – ${clash.title}`);
+        let s = base; for (let i = 2; store.thread(s); i++) s = `${base}-${i}`;
+        store.writeJob(s, 'job.md', `# ${title}\n\n- Company: ${company}\n- Location: ${location}\n- Apply link: ${applyLink || 'none given'}\n- Contact: ${contactEmail ? `${contactName || 'not named'}, ${contactEmail}` : 'none given'}\n\n## Description\n\n${about}\n`);
+        store.writeJob(s, 'people.json', contactEmail ? [postedContact(contactName || 'Hiring team', contactEmail, applyLink)] : []);
+        facts.opened = { slug: s, company, title, location, url: applyLink || null, salary: null, quick: true, summary };
+        return 'Done. The thread opens now, and @resume starts in it.';
+      }),
+    ] : [
       searchOne, checkPosting,
       define('suggest_preferences', "Save what the resume suggests, used for any preference the user leaves empty.", {
         roles: z.array(z.string()).max(5), skills: z.array(z.string()).max(15), locations: z.array(z.string()).max(5), experience: z.string(),
@@ -89,7 +116,7 @@ export function toolsFor(agent, ctx) {
         facts.opened = { slug: s, company, title, location, url: job.url, salary: job.salary || null, summary };
         return 'Done. The thread opens now, and @research starts in it.';
       }),
-    ],
+    ]),
 
     research: () => {
       const hunter = !!process.env.HUNTER_API_KEY;
@@ -138,8 +165,28 @@ export function toolsFor(agent, ctx) {
     },
 
     resume: () => [
+      define('post_review', "Review the user's CURRENT resume against this job, before tailoring. The room works out the scores from your table.", {
+        requirements: z.array(z.object({
+          requirement: z.string().describe('One thing the job asks for, under 10 words'), must: z.boolean().describe('true for a must-have, false for nice-to-have'),
+          now: z.enum(['clear', 'weak', 'missing']).describe('In the current resume: clear = a recruiter sees it at once; weak = there, but buried, vague or partial; missing = not there'),
+          after: z.enum(['clear', 'weak', 'missing']).describe('Once honestly tailored. Something missing stays missing; partial experience stays weak'),
+          evidence: z.string().describe('The words in the Resume document that show it, copied exactly. Empty when missing'),
+        })).min(3).max(12),
+        verdict: z.string().describe('2 to 3 plain sentences as the person hiring for this job: would you shortlist the current resume, and why or why not'),
+        advantage: z.string().describe('1 to 2 sentences: what tailoring really improves here and what it cannot fix. If the gain is small, say so'),
+      }, async ({ requirements, verdict, advantage }) => {
+        const problem = reviewProblem(requirements, store.state.resume?.text || '');
+        if (problem) throw new Error(problem);
+        for (const m of store.messages(slug)) if (m.card?.type === 'review' && m.card.status !== 'replaced') { m.card.status = 'replaced'; store.updateMessage(m); }
+        const card = { type: 'review', requirements, verdict, advantage, now: fitScore(requirements, 'now'), after: fitScore(requirements, 'after') };
+        // Posted at once, so the user can read it while the resume is being made.
+        store.post({ channel: slug, from: 'resume', card });
+        facts.reviewed = true;
+        return `Posted: ${card.now} now, ${card.after} expected after tailoring. Now make the tailored resume deliver exactly that.`;
+      }),
       define('write_resume', 'Save resume.html and render resume.pdf. Returns the page count. Must be complete HTML based on the template.', { html: z.string().min(500) }, async ({ html }) => {
         facts.pages = null;
+        if (run.input.quick && !facts.reviewed) throw new Error('call post_review first');
         if (/\{\{\w+\}\}/.test(html)) throw new Error('some {{PLACEHOLDERS}} from the template are still there');
         const invented = inventedNumbers(html, store.state.resume?.text || '');
         if (invented.length) throw new Error(`these numbers are not in the user's resume: ${invented.join(', ')}. Use the resume's own numbers, written the same way`);
@@ -176,18 +223,23 @@ export function toolsFor(agent, ctx) {
           person: z.string().describe('Name exactly as in the people list'), subject: z.string(), body: z.string(),
           address: z.string().optional().describe("Only when the user typed this person's email address in the thread"),
         }, async ({ person, subject, body, address }) => {
-          const p = approvedPerson(person);
+          const p = approvedPerson(person, address);
           if (address) {
             const typed = store.messages(slug).filter((m) => m.from === 'you').flatMap((m) => emailsIn(m.text));
             if (!typed.includes(address.trim().toLowerCase())) throw new Error('only an address that the user typed in this thread can be used');
-            Object.assign(p, { email: address.trim(), emailStatus: 'unconfirmed' });
+            Object.assign(p, { email: address.trim(), emailStatus: p.emailStatus === 'posted' ? 'posted' : 'unconfirmed' });
           }
           if (!p.email) throw new Error(`${p.name} has no email address, so do not write them an email; skip them`);
-          if (wordCount(subject) >= 8) throw new Error('the subject must be under 8 words');
-          if (wordCount(body) >= 120) throw new Error(`${wordCount(body)} words; keep the body under 120`);
+          // An application to the address in the job post has more to say than a referral request.
+          const [subjectMax, bodyMax] = p.emailStatus === 'posted' ? [16, 180] : [8, 120];
+          if (wordCount(subject) >= subjectMax) throw new Error(`the subject must be under ${subjectMax} words`);
+          if (wordCount(body) >= bodyMax) throw new Error(`${wordCount(body)} words; keep the body under ${bodyMax}`);
           const { data: link } = await sh('links', ['gmail', '--to', p.email, '--subject', subject, '--body', body]);
           const { data: id } = await sh('tracker', ['add', '--job', slug, '--person', p.name, '--channel', 'email', '--to', p.email]);
-          if (address) store.writeJob(slug, 'people.json', store.people(slug).map((x) => (x.name === p.name ? { ...x, email: p.email, emailStatus: p.emailStatus } : x)));
+          if (address) {
+            const { number, ...known } = p, people = store.people(slug);
+            store.writeJob(slug, 'people.json', people.some((x) => x.name === p.name) ? people.map((x) => (x.name === p.name ? known : x)) : [...people, known]);
+          }
           store.trackerChanged();
           put({ type: 'email', number: p.number, entryId: String(id), person: p.name, role: p.role, to: p.email, emailStatus: p.emailStatus, subject, body, link });
           return 'Saved. It will appear under your message.';
@@ -236,15 +288,18 @@ export function toolsFor(agent, ctx) {
       await sh('tracker', ['mark', '--id', entryId, '--status', status]); store.trackerChanged(); return 'Saved.';
     });
   }
-  function approvedPerson(name) {
+  function approvedPerson(name, address) {
     if (!['outreach', 'sending'].includes(store.thread(slug)?.stage)) throw new Error('the user has not approved the resume yet');
     const people = store.people(slug);
     const i = people.findIndex((p) => p.name.toLowerCase() === name.trim().toLowerCase());
+    if (i < 0 && address && store.thread(slug).quick) return { ...postedContact(name.trim(), address.trim()), number: people.length + 1 };
     if (i < 0) throw new Error(`${name} is not on the approved list: ${people.map((p) => p.name).join(', ')}`);
     return { ...people[i], number: i + 1 };
   }
 
   return createSdkMcpServer({ name: 'room', version: '1.0.0', tools: sets[agent](), alwaysLoad: true });
 }
+
+const postedContact = (name, email, link) => ({ name, role: 'Contact for applications', linkedin: null, email, confirmed: true, evidence: link || null, note: 'From the job post', emailStatus: 'posted' });
 
 export const emptyPreferences = () => ({ roles: [], skills: [], locations: [], experience: '', industries: [], minSalary: '', portfolio: '' });

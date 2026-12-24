@@ -40,6 +40,23 @@ export const NOTE_LIMIT = 200;
 export const shortLink = (url) => (url || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '');
 /** Email addresses written in a text. */
 export const emailsIn = (text) => (text.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map((e) => e.toLowerCase());
+const letters = (s) => s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '');
+const SHOWN = { missing: 0, weak: 0.5, clear: 1 };
+/** Checks a resume review against the real resume. Returns what is wrong with it, or null. */
+export function reviewProblem(requirements, resume) {
+  const text = letters(resume);
+  for (const r of requirements) {
+    if (r.now === 'missing' && r.after !== 'missing') return `"${r.requirement}" is not in the resume, so tailoring cannot add it: after must be missing`;
+    if (SHOWN[r.after] < SHOWN[r.now]) return `"${r.requirement}": tailoring should not make it weaker`;
+    if (r.now !== 'missing' && (letters(r.evidence).length < 2 || !text.includes(letters(r.evidence)))) return `"${r.requirement}": the evidence must be copied word for word from the Resume document`;
+  }
+  return null;
+}
+/** 0-100: how much of what the job asks for a recruiter can see. Must-haves count double. */
+export function fitScore(requirements, when) {
+  const weight = (r) => (r.must ? 2 : 1);
+  return Math.round((100 * requirements.reduce((n, r) => n + weight(r) * SHOWN[r[when]], 0)) / requirements.reduce((n, r) => n + weight(r), 0));
+}
 export const wordCount = (s) => s.trim().split(/\s+/).filter(Boolean).length;
 
 const APPROVE = /^(?:hey\s+)?(?:@(\w+)[\s,:]+)?(?:yes[,\s]+)?(?:approved?|i approve|lgtm|looks good)(?:\s+(?:it|this|the\s+(?:list|resume)))?\s*[.!]*$/i;
