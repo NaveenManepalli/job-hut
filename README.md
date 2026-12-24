@@ -41,6 +41,7 @@ docker compose up --build
 3. Pick jobs from the shortlist. Each one gets its own thread.
 4. In the thread, approve the people list, then the resume.
 5. Send the drafts yourself, and mark them as sent.
+6. Set each job's status (Applied, Interviewing, Rejected, Offer) at the top of its thread. **Tracker > Download Excel** gives you every job, link, contact, date and response in one file. It is a copy: download it again after changes, and edits made in Excel don't come back into Job Hut.
 
 Everything also works by typing:
 
@@ -51,6 +52,7 @@ Everything also works by typing:
 | `Hey @scout check this job <link>` | Starts a job you found yourself |
 | `approved` | The next agent starts |
 | `@email sent 1, 2` or `@linkedin sent 1` | Logs what you sent |
+| `@email the address of Asha is asha@company.com` | Writes an email to someone whose address you found |
 | `@email follow-ups` | Drafts for emails sent 5 or more days ago |
 | `@email follow up with Google` | Follow-ups for one company |
 | `@prep they replied, interview Friday` | Topics, questions and a plan |
@@ -63,7 +65,9 @@ The agents are told these rules, and the server also checks them, so a wrong ans
 - The next agent can't start until you approve. Agents can't start each other.
 - Agents have no shell and no file access, and never see your API keys.
 - LinkedIn, Indeed, Naukri, Glassdoor and AmbitionBox pages can't be opened.
-- An email address is saved only if Hunter returned it. A profile link is saved only if a search showed it.
+- @email starts only when somebody has an email address. Otherwise only LinkedIn notes are written.
+- A connection note is at most 200 characters, LinkedIn's limit for free accounts, and carries your portfolio link if you saved one.
+- An email address is saved only if Hunter returned it or you typed it in the thread. A profile link is saved only if a search showed it.
 - A resume must be one page. A number that isn't in your real resume is rejected.
 - Every job search includes a remote search.
 - At most 2 follow-ups per person, and none after a reply or once a job is interviewing, rejected or offered.

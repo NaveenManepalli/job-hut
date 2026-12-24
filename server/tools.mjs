@@ -4,7 +4,7 @@ import { tool, createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { descriptionFile } from '../scripts/search-jobs.mjs';
 import { slugify } from './store.mjs';
-import { inventedNumbers, isHttpUrl, isLinkedInProfile, wordCount } from './rules.mjs';
+import { NOTE_LIMIT, emailsIn, shortLink, inventedNumbers, isHttpUrl, isLinkedInProfile, wordCount } from './rules.mjs';
 import { script } from './scripts.mjs';
 
 const reply = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v, null, 1) }] });
@@ -172,39 +172,47 @@ export function toolsFor(agent, ctx) {
           cards.push({ type: 'email', followUp: true, done: false, number: facts.drafted.size, entryId, person: entry.person, role: first?.card.role || '', to: entry.to, emailStatus: first?.card.emailStatus || (entry.to ? 'unconfirmed' : 'none'), subject, body, link });
           return 'Saved. It will appear under your message.';
         })
-        : define('save_email_draft', 'Save one referral email. The address comes from the approved people list.', {
+        : define('save_email_draft', 'Save one referral email. The address comes from the approved people list, or from the user.', {
           person: z.string().describe('Name exactly as in the people list'), subject: z.string(), body: z.string(),
-        }, async ({ person, subject, body }) => {
+          address: z.string().optional().describe("Only when the user typed this person's email address in the thread"),
+        }, async ({ person, subject, body, address }) => {
           const p = approvedPerson(person);
+          if (address) {
+            const typed = store.messages(slug).filter((m) => m.from === 'you').flatMap((m) => emailsIn(m.text));
+            if (!typed.includes(address.trim().toLowerCase())) throw new Error('only an address that the user typed in this thread can be used');
+            Object.assign(p, { email: address.trim(), emailStatus: 'unconfirmed' });
+          }
+          if (!p.email) throw new Error(`${p.name} has no email address, so do not write them an email; skip them`);
           if (wordCount(subject) >= 8) throw new Error('the subject must be under 8 words');
           if (wordCount(body) >= 120) throw new Error(`${wordCount(body)} words; keep the body under 120`);
-          const { data: link } = await sh('links', ['gmail', ...(p.email ? ['--to', p.email] : []), '--subject', subject, '--body', body]);
-          const { data: id } = await sh('tracker', ['add', '--job', slug, '--person', p.name, '--channel', 'email', ...(p.email ? ['--to', p.email] : [])]);
+          const { data: link } = await sh('links', ['gmail', '--to', p.email, '--subject', subject, '--body', body]);
+          const { data: id } = await sh('tracker', ['add', '--job', slug, '--person', p.name, '--channel', 'email', '--to', p.email]);
+          if (address) store.writeJob(slug, 'people.json', store.people(slug).map((x) => (x.name === p.name ? { ...x, email: p.email, emailStatus: p.emailStatus } : x)));
           store.trackerChanged();
           put({ type: 'email', number: p.number, entryId: String(id), person: p.name, role: p.role, to: p.email, emailStatus: p.emailStatus, subject, body, link });
           return 'Saved. It will appear under your message.';
         }),
-      define('mark_message', 'Record that a message was sent, or that someone replied. Only when the user said so.', {
-        entryId: z.string(), status: z.enum(['sent', 'replied']),
-      }, async ({ entryId, status }) => {
-        if (!store.snapshot().tracker.entries.some((e) => e.id === entryId && e.job === slug)) throw new Error('no such entry in this job');
-        await sh('tracker', ['mark', '--id', entryId, '--status', status]); store.trackerChanged(); return 'Saved.';
-      }),
+      markMessage(),
     ],
 
     linkedin: () => [
-      define('save_linkedin_draft', 'Save the connection note and follow-up for one person.', {
-        person: z.string().describe('Name exactly as in the people list'), note: z.string(), followUp: z.string(),
+      define('save_linkedin_draft', 'Save the connection note for one person.', {
+        person: z.string().describe('Name exactly as in the people list'), note: z.string(),
+        followUp: z.string().optional().describe('A message for after they accept. Only when the user asked for one'),
       }, async ({ person, note, followUp }) => {
         const p = approvedPerson(person);
         if (!p.linkedin) throw new Error(`${p.name} has no LinkedIn link; skip them and say so`);
-        if ([...note].length >= 300) throw new Error(`the note is ${[...note].length} characters; keep it under 300`);
-        if (wordCount(followUp) >= 80) throw new Error('keep the follow-up under 80 words');
+        if ([...note].length > NOTE_LIMIT) throw new Error(`the note is ${[...note].length} characters; LinkedIn allows ${NOTE_LIMIT}`);
+        // The first drafts always carry the link. Later the user may ask for a note without it.
+        const portfolio = shortLink(store.state.preferences?.portfolio);
+        if (run.input.expects && portfolio && !note.includes(portfolio)) throw new Error(`the note must include the user's portfolio link, written exactly as ${portfolio}`);
+        if (followUp && wordCount(followUp) >= 80) throw new Error('keep the follow-up under 80 words');
         const { data: id } = await sh('tracker', ['add', '--job', slug, '--person', p.name, '--channel', 'linkedin', '--to', p.linkedin]);
         store.trackerChanged();
-        put({ type: 'linkedin', number: p.number, entryId: String(id), person: p.name, role: p.role, to: p.linkedin, note, after: followUp });
+        put({ type: 'linkedin', number: p.number, entryId: String(id), person: p.name, role: p.role, to: p.linkedin, note, ...(followUp && { after: followUp }) });
         return 'Saved. It will appear under your message.';
       }),
+      markMessage(),
     ],
 
     prep: () => [
@@ -220,6 +228,14 @@ export function toolsFor(agent, ctx) {
     const i = cards.findIndex((c) => c.entryId === card.entryId);
     if (i >= 0) cards[i] = card; else cards.push(card);
   }
+  function markMessage() {
+    return define('mark_message', 'Record that a message was sent, or that someone replied. Only when the user said so.', {
+      entryId: z.string(), status: z.enum(['sent', 'replied']),
+    }, async ({ entryId, status }) => {
+      if (!store.snapshot().tracker.entries.some((e) => e.id === entryId && e.job === slug)) throw new Error('no such entry in this job');
+      await sh('tracker', ['mark', '--id', entryId, '--status', status]); store.trackerChanged(); return 'Saved.';
+    });
+  }
   function approvedPerson(name) {
     if (!['outreach', 'sending'].includes(store.thread(slug)?.stage)) throw new Error('the user has not approved the resume yet');
     const people = store.people(slug);
@@ -231,4 +247,4 @@ export function toolsFor(agent, ctx) {
   return createSdkMcpServer({ name: 'room', version: '1.0.0', tools: sets[agent](), alwaysLoad: true });
 }
 
-export const emptyPreferences = () => ({ roles: [], skills: [], locations: [], experience: '', industries: [], minSalary: '' });
+export const emptyPreferences = () => ({ roles: [], skills: [], locations: [], experience: '', industries: [], minSalary: '', portfolio: '' });

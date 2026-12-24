@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { runAgent as realRunAgent } from './agents.mjs';
 import { script } from './scripts.mjs';
 import { emptyPreferences } from './tools.mjs';
-import { agentAllowed, defaultAgent, isHttpUrl, isNoOpenJobSite, parseCommand } from './rules.mjs';
+import { agentAllowed, defaultAgent, emailsIn, isHttpUrl, isNoOpenJobSite, parseCommand } from './rules.mjs';
 import { companyKey } from '../scripts/lib.mjs';
 import { descriptionFile } from '../scripts/search-jobs.mjs';
 import fs from 'node:fs';
@@ -210,12 +210,21 @@ export class Room {
     if (cmd.type === 'sent' && ['sending', 'outreach'].includes(t.stage)) return this.sentNumbers(slug, cmd);
     if (cmd.type === 'follow-ups' || cmd.type === 'follow-up-company') return this.followUpJob(slug);
     if (cmd.type === 'yes' && this.store.state.pendingFollowUp === slug) return this.confirmFollowUp();
-    const agent = cmd.mention || defaultAgent(t.stage, this.store.snapshot().tracker.jobs[slug]?.status === 'interviewing');
+    let agent = cmd.mention || defaultAgent(t.stage, this.store.snapshot().tracker.jobs[slug]?.status === 'interviewing');
+    if (agent === 'email' && agentAllowed(agent, t.stage) && !this.canEmail(slug, text)) {
+      if (cmd.mention) throw new UserError('Nobody here has an email address, so @email was not started. If you find one, type it here, for example: @email the address of <name> is name@company.com');
+      agent = 'linkedin';
+    }
     if (agent === 'scout') throw new UserError('@scout works in the main channel.');
     if (!agentAllowed(agent, t.stage)) {
       throw new UserError(t.stage === 'people' ? 'Approve the people list first, then @resume starts.' : t.stage === 'resume_review' ? 'Approve the resume first, then @email and @linkedin start.' : `@${agent} starts after the steps before it are approved.`);
     }
     this.start(agent, slug, { task: `The user wrote:\n${text}`, messageId: posted.id });
+  }
+
+  /** Writing an email costs a run, so @email starts only when there is somebody to send it to. */
+  canEmail(slug, text = '') {
+    return emailsIn(text).length > 0 || this.store.people(slug).some((p) => p.email) || this.store.snapshot().tracker.entries.some((e) => e.job === slug && e.channel === 'email');
   }
 
   // ---- Approvals ------------------------------------------------------------------------------
@@ -239,15 +248,18 @@ export class Room {
     m.card.status = 'approved';
     store.updateMessage(m);
     const people = store.people(slug);
-    if (!people.length) {
+    const names = (list) => list.map((p) => p.name).join(', ');
+    const byEmail = people.filter((p) => p.email), byLinkedin = people.filter((p) => p.linkedin), unreachable = people.filter((p) => !p.email && !p.linkedin);
+    if (!byEmail.length && !byLinkedin.length) {
       store.setThread(slug, { stage: 'sending' });
-      return void this.say(slug, `You approved the resume. There is nobody to message, so apply directly: [job post](${t.url}).`);
+      return void this.say(slug, `You approved the resume. ${people.length ? `No email or LinkedIn link was found for ${names(people)}` : 'There is nobody to message'}, so apply directly: [job post](${t.url}).`);
     }
     store.setThread(slug, { stage: 'outreach' });
-    this.say(slug, 'You approved the resume. @email and @linkedin are drafting now.');
-    const work = [this.start('email', slug, { task: 'Draft a referral email for each approved person.', expects: 'email' })];
-    if (people.some((p) => p.linkedin)) work.push(this.start('linkedin', slug, { task: 'Draft LinkedIn messages for each approved person with a LinkedIn link.', expects: 'linkedin' }));
-    else this.say(slug, 'Nobody on the list has a LinkedIn link, so @linkedin has nothing to draft.');
+    const who = [byEmail.length && '@email', byLinkedin.length && '@linkedin'].filter(Boolean);
+    this.say(slug, `You approved the resume. ${who.join(' and ')} ${who.length > 1 ? 'are' : 'is'} drafting now.${byEmail.length ? '' : ' No email addresses were found, so no emails are written.'}${unreachable.length ? ` Skipped, with no email or LinkedIn link: ${names(unreachable)}.` : ''}`);
+    const work = [];
+    if (byEmail.length) work.push(this.start('email', slug, { task: `Draft a referral email for: ${names(byEmail)}. Nobody else has an email address.`, expects: 'email' }));
+    if (byLinkedin.length) work.push(this.start('linkedin', slug, { task: `Draft one connection note each for: ${names(byLinkedin)}. Nobody else has a LinkedIn link.`, expects: 'linkedin' }));
     Promise.all(work).then((ok) => {
       if (store.thread(slug).stage !== 'outreach') return;
       store.setThread(slug, { stage: 'sending' });
@@ -288,8 +300,9 @@ export class Room {
 
   async sentNumbers(slug, { mention, numbers, all }) {
     try {
-      const channelType = mention === 'linkedin' ? 'linkedin' : 'email';
-      const open = this.store.messages(slug).filter((m) => m.card?.type === channelType && !m.card.done && !m.card.replaced);
+      const unsent = (type) => this.store.messages(slug).filter((m) => m.card?.type === type && !m.card.done && !m.card.replaced);
+      const channelType = mention === 'linkedin' || (!mention && !unsent('email').length && unsent('linkedin').length) ? 'linkedin' : 'email';
+      const open = unsent(channelType);
       const followUps = open.filter((m) => m.card.followUp);
       const drafts = followUps.length ? followUps : open;
       if (!drafts.length) throw new UserError(`There are no unsent ${channelType === 'email' ? 'emails' : 'LinkedIn messages'} here.`);

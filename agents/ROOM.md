@@ -5,7 +5,7 @@ The pipeline, in order:
 2. The user replies "go" with numbers. @scout opens one thread per picked job, and @research starts there.
 3. @research posts a company summary and 2–3 engineers to ask for a referral. The user approves the list.
 4. @resume posts a tailored one-page resume PDF, what changed, the gaps and the apply link. The user approves.
-5. @email and @linkedin post referral drafts at the same time. The user sends them, and can always apply with the job's apply link.
+5. @linkedin posts connection notes, and @email posts referral emails only for people whose email address is known. The user sends them, and can always apply with the job's apply link.
 6. When a company replies, the user brings @prep into that job's thread.
 
 How this room works:

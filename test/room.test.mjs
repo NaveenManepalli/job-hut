@@ -9,7 +9,7 @@ import { createApp } from '../server/index.mjs';
 import { blockedReason, inventedNumbers, parseCommand } from '../server/rules.mjs';
 
 const until = async (fn) => { for (let i = 0; i < 400; i++) { if (fn()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`timed out: ${fn}`); };
-const PEOPLE = [{ name: 'Asha R', role: 'Engineer', linkedin: 'https://www.linkedin.com/in/asha', email: null, emailStatus: 'none' }, { name: 'Vik S', role: 'Lead', linkedin: null, email: null, emailStatus: 'none' }];
+const PEOPLE = [{ name: 'Asha R', role: 'Engineer', linkedin: 'https://www.linkedin.com/in/asha', email: 'asha@acme.com', emailStatus: 'checked' }, { name: 'Vik S', role: 'Lead', linkedin: null, email: null, emailStatus: 'none' }];
 
 function setup(t, agent) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobhut-'));
@@ -65,6 +65,29 @@ test('the whole pipeline stops at every approval', async (t) => {
   assert.equal(store.snapshot().tracker.entries.find((e) => e.channel === 'email').followUps, 1);
 });
 
+test('no email address means no email run', async (t) => {
+  const { store, room, calls, last } = setup(t);
+  const idle = () => !store.state.runs.length;
+  const open = (slug, people) => {
+    store.setThread(slug, { slug, company: 'Acme', title: 'Dev', url: 'https://a.com', stage: 'resume_review' });
+    store.writeJob(slug, 'people.json', people);
+    store.post({ channel: slug, from: 'resume', card: { type: 'resume', changes: [], gaps: [], status: 'waiting' } });
+    calls.length = 0; room.approve(slug);
+  };
+  open('only-linkedin', [{ ...PEOPLE[0], email: null }, PEOPLE[1]]); await until(() => store.thread('only-linkedin').stage === 'sending' && idle());
+  assert.deepEqual(calls, ['linkedin']);
+  assert.ok(store.messages('only-linkedin').some((m) => /No email addresses were found.*Skipped.*Vik S/.test(m.text)));
+  room.message('only-linkedin', '@email write to them'); assert.match(last('only-linkedin').text, /@email was not started/);
+  room.message('only-linkedin', 'make the note warmer'); await until(idle);
+  assert.deepEqual(calls, ['linkedin', 'linkedin']);
+  await room.message('only-linkedin', 'sent 1'); assert.equal(store.snapshot().tracker.entries[0].status, 'sent');
+  room.message('only-linkedin', '@email the address of Asha R is asha@acme.com'); await until(idle);
+  assert.equal(calls.at(-1), 'email');
+
+  open('nobody', [PEOPLE[1]]); assert.equal(store.thread('nobody').stage, 'sending');
+  assert.deepEqual(calls, []); assert.match(last('nobody').text, /No email or LinkedIn link was found for Vik S/);
+});
+
 test('prep before approval does not unlock the outreach agents', async (t) => {
   const { store, room, last } = setup(t);
   store.setThread('acme-dev', { slug: 'acme-dev', company: 'Acme', title: 'Dev', url: 'https://a.com', stage: 'people' });
@@ -111,6 +134,9 @@ test('the web server only talks to this page', async (t) => {
   assert.equal((await fetch(`${base}/api/state`)).status, 200);
   assert.equal((await post('/api/messages', { text: 'hi' }, { origin: 'https://evil.com' })).status, 403);
   assert.equal((await fetch(`${base}/api/jobs/..%2f..%2fx/resume.pdf`)).status, 404);
+  assert.equal((await post('/api/preferences', { portfolio: 'asha.dev/' })).status, 200);
+  assert.equal(store.state.preferences.portfolio, 'https://asha.dev/');
+  for (const bad of ['javascript:alert(1)', 'my site', `https://a.com/${'x'.repeat(90)}`]) assert.equal((await post('/api/preferences', { portfolio: bad })).status, 400, bad);
   const r = await fetch(`${base}/api/resume`, { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: 'hello' });
   assert.match((await r.json()).error, /not a PDF/);
 });

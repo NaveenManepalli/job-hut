@@ -42,7 +42,7 @@ const OPTIONS = {
 
 export function Preferences({ state, onSearch }) {
   const { preferences, suggested, resume } = state.room;
-  const [p, setP] = useState({ roles: [], skills: [], locations: [], experience: '', industries: [], minSalary: '', ...preferences });
+  const [p, setP] = useState({ roles: [], skills: [], locations: [], experience: '', industries: [], minSalary: '', portfolio: '', ...preferences });
   const set = (k) => (v) => setP((old) => ({ ...old, [k]: v }));
   const pick = (k) => (suggested?.[k]?.length ? suggested[k] : OPTIONS[k] || []);
   const reading = !suggested && state.runs.some((r) => r.agent === 'scout');
@@ -68,6 +68,11 @@ export function Preferences({ state, onSearch }) {
         <div className="field">
           <label htmlFor="f-sal">Minimum salary (optional)</label>
           <input id="f-sal" value={p.minSalary} onChange={(e) => set('minSalary')(e.target.value)} placeholder="e.g. ₹18 LPA" />
+        </div>
+        <div className="field">
+          <label htmlFor="f-port">Portfolio link (optional)</label>
+          <input id="f-port" type="text" inputMode="url" value={p.portfolio} onChange={(e) => set('portfolio')(e.target.value)} placeholder="e.g. https://yourname.com" />
+          <p className="hint">@linkedin puts this in every connection note.</p>
         </div>
         <div className="buttons">
           <Action className="primary" run={async () => { await send('find', { preferences: p }); onSearch(); }}>Search jobs</Action>

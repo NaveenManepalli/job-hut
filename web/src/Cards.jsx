@@ -93,9 +93,9 @@ function Draft({ message, card, channel, state }) {
         </>
       ) : (
         <>
-          <h3>Connection note <span className="muted">{[...card.note].length}/300</span></h3><p className="body">{card.note}</p>
-          <h3>After they accept</h3><p className="body">{card.after}</p>
-          {!card.replaced && <div className="buttons"><a className="button primary" href={card.to} target="_blank" rel="noreferrer">Open profile</a><Copy text={card.note}>Copy note</Copy><Copy text={card.after}>Copy follow-up</Copy></div>}
+          <h3>Connection note <span className="muted">{[...card.note].length}/200 characters</span></h3><p className="body">{card.note}</p>
+          {card.after && <><h3>After they accept</h3><p className="body">{card.after}</p></>}
+          {!card.replaced && <div className="buttons"><a className="button primary" href={card.to} target="_blank" rel="noreferrer">Open profile</a><Copy text={card.note}>Copy note</Copy>{card.after && <Copy text={card.after}>Copy follow-up</Copy>}</div>}
         </>
       )}
       {unsent && <div className="buttons"><Action run={() => send('sent', { messageId: message.id })}>I sent it</Action></div>}

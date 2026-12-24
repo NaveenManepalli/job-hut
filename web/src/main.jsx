@@ -130,7 +130,7 @@ function Tracker({ state, go }) {
           <tbody>{threads.map((t) => <tr key={t.slug}><td><button type="button" className="link" onClick={() => go(t.slug)}>{t.company}</button><span className="sub">{t.title}</span></td><td>{label(t, state)}</td>{['drafted', 'sent', 'replied'].map((s) => <td className="n" key={s}>{count(t.slug, s)}</td>)}</tr>)}</tbody>
         </table></div>
       ) : <p>No jobs yet. Pick some from a shortlist in the main channel.</p>}
-      <div className="buttons"><Action className="primary" run={async () => { await send('messages', { channel: 'main', text: '@email follow-ups' }); go('main'); }}>Check for follow-ups</Action></div>
+      <div className="buttons"><Action className="primary" run={async () => { await send('messages', { channel: 'main', text: '@email follow-ups' }); go('main'); }}>Check for follow-ups</Action>{threads.length > 0 && <a className="button" href="/api/tracker.xlsx" download>Download Excel</a>}</div>
     </main>
   );
 }

@@ -67,7 +67,7 @@ if (isMain(import.meta.url)) run(async () => {
       }));
     case 'mark':
       need('id'); oneOf('status', ['sent', 'replied']);
-      return print(await update((d) => { const e = byId(d, a.id); e.status = a.status; if (a.status === 'sent') e.sentAt = now; return e; }));
+      return print(await update((d) => { const e = byId(d, a.id); e.status = a.status; if (a.status === 'sent') e.sentAt = now; else e.repliedAt ??= now; return e; }));
     case 'followed-up':
       need('id');
       return print(await update((d) => {
@@ -84,7 +84,7 @@ if (isMain(import.meta.url)) run(async () => {
     case 'list': need('job'); return print(readTracker().entries.filter((e) => e.job === a.job));
     case 'job-status':
       need('job'); oneOf('set', ['applied', 'interviewing', 'rejected', 'offer']);
-      return print(await update((d) => (d.jobs[a.job] = { ...d.jobs[a.job], status: a.set, updatedAt: now })));
+      return print(await update((d) => (d.jobs[a.job] = { ...d.jobs[a.job], status: a.set, updatedAt: now, ...(a.set === 'applied' && { appliedAt: d.jobs[a.job]?.appliedAt || now }) })));
     case 'jobs': {
       const d = readTracker();
       return print([...new Set([...Object.keys(d.jobs), ...d.entries.map((e) => e.job)])].map((job) => {

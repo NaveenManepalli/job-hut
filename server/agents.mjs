@@ -4,7 +4,7 @@ import path from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { ROOT, htmlToText } from '../scripts/lib.mjs';
 import { toolsFor } from './tools.mjs';
-import { blockedReason } from './rules.mjs';
+import { NOTE_LIMIT, blockedReason, shortLink } from './rules.mjs';
 
 const fast = () => process.env.FAST_MODEL || 'sonnet';
 const strong = () => process.env.STRONG_MODEL || 'opus';
@@ -35,7 +35,8 @@ function buildPrompt(agent, store, slug, run) {
   let p = `Today is ${new Date().toDateString()}.\n\n`;
   // The Researcher reads the open web and has no use for the resume, so it doesn't get it.
   if (agent !== 'research') p += section('Resume', resume?.text);
-  if (['scout', 'research', 'prep'].includes(agent)) p += section('Preferences', preferences && JSON.stringify(preferences, null, 1));
+  if (['scout', 'research', 'prep'].includes(agent)) p += section('Preferences', preferences && JSON.stringify({ ...preferences, portfolio: undefined }, null, 1));
+  if (agent === 'linkedin') p += section(`Portfolio link (a note may have ${NOTE_LIMIT} characters, link included)`, shortLink(preferences?.portfolio));
   if (agent === 'scout') p += section('Suggested from the resume', suggested && JSON.stringify(suggested, null, 1));
   if (agent === 'scout') {
     const open = Object.values(store.state.threads).map((t) => `- ${t.company} – ${t.title}: ${t.url}`).join('\n');
@@ -50,7 +51,7 @@ function buildPrompt(agent, store, slug, run) {
     if (agent === 'resume') p += section('Template', read('scripts', 'resume-template.html')) + section('Current resume.html', tailored);
     else if (agent !== 'research') p += section('Tailored resume', tailored && htmlToText(tailored));
     const entries = store.snapshot().tracker.entries.filter((e) => e.job === slug);
-    if (agent === 'email') p += section('Tracker entries for this job', entries.length ? JSON.stringify(entries, null, 1) : '');
+    if (['email', 'linkedin'].includes(agent)) p += section('Tracker entries for this job', entries.length ? JSON.stringify(entries, null, 1) : '');
   }
   const history = store.messages(slug || 'main').filter((m) => m.id !== run.input.messageId).slice(-30).map((m) => {
     let line = `${m.from === 'you' ? 'USER' : m.from === 'room' ? 'ROOM' : `@${m.from}`}: ${m.text}`;

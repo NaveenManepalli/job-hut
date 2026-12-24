@@ -34,6 +34,12 @@ export function inventedNumbers(html, resume) {
   const digits = resume.replace(/\D/g, '');
   return [...new Set(numbers(htmlToText(html)))].filter((n) => !known.has(n) && !(n.replace(/\D/g, '').length >= 5 && digits.includes(n.replace(/\D/g, ''))));
 }
+/** LinkedIn's limit for a connection note on a free account. */
+export const NOTE_LIMIT = 200;
+/** How a link is written inside a note: LinkedIn still makes it clickable, and it saves characters. */
+export const shortLink = (url) => (url || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '');
+/** Email addresses written in a text. */
+export const emailsIn = (text) => (text.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map((e) => e.toLowerCase());
 export const wordCount = (s) => s.trim().split(/\s+/).filter(Boolean).length;
 
 const APPROVE = /^(?:hey\s+)?(?:@(\w+)[\s,:]+)?(?:yes[,\s]+)?(?:approved?|i approve|lgtm|looks good)(?:\s+(?:it|this|the\s+(?:list|resume)))?\s*[.!]*$/i;

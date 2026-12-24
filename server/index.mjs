@@ -6,6 +6,8 @@ import { extractText, getDocumentProxy } from 'unpdf';
 import { ROOT, dataDir, loadEnv } from '../scripts/lib.mjs';
 import { SLUG, Store } from './store.mjs';
 import { Room, UserError } from './room.mjs';
+import { trackerExcel } from './excel.mjs';
+import { isHttpUrl, shortLink } from './rules.mjs';
 
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
@@ -74,7 +76,15 @@ export function createApp(store, room) {
     if (typeof text !== 'string' || text.trim().length < 200) throw new UserError('That is too short to be a resume.');
     store.set({ resume: { ...store.state.resume, text: text.trim() } });
   });
-  const preferences = (p) => ({ roles: strings(p.roles), skills: strings(p.skills, 40), locations: strings(p.locations), experience: string(p.experience), industries: strings(p.industries), minSalary: string(p.minSalary) });
+  const portfolio = (v) => {
+    const raw = string(v, 500);
+    if (!raw) return '';
+    const url = /^[a-z][a-z\d+.-]*:/i.test(raw) ? raw : `https://${raw}`;
+    if (!isHttpUrl(url) || /\s/.test(raw) || !new URL(url).hostname.includes('.')) throw new UserError('The portfolio link is not a web address. Example: https://yourname.com');
+    if (shortLink(url).length > 80) throw new UserError('The portfolio link is too long for a LinkedIn note. Use one under 80 characters.');
+    return url;
+  };
+  const preferences = (p) => ({ portfolio: portfolio(p.portfolio), roles: strings(p.roles), skills: strings(p.skills, 40), locations: strings(p.locations), experience: string(p.experience), industries: strings(p.industries), minSalary: string(p.minSalary) });
   post('/api/preferences', (b) => store.set({ preferences: preferences(b) }));
   post('/api/find', (b) => {
     if (!store.state.resume) throw new UserError('Add your resume first.');
@@ -98,6 +108,16 @@ export function createApp(store, room) {
   const pdf = (res, file, name) => (fs.existsSync(file) ? res.set({ 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store', 'Content-Disposition': `inline; filename="${name}"` }).send(fs.readFileSync(file)) : res.status(404).send('Not found'));
   app.get('/api/resume.pdf', (req, res) => pdf(res, path.join(store.dir, 'resume.pdf'), 'resume.pdf'));
   app.get('/api/jobs/:slug/resume.pdf', (req, res) => (SLUG.test(req.params.slug) ? pdf(res, store.jobPath(req.params.slug, 'resume.pdf'), 'resume.pdf') : res.status(404).end()));
+
+  app.get('/api/tracker.xlsx', async (req, res) => {
+    try {
+      const { threads, tracker } = store.snapshot();
+      const file = await trackerExcel({ threads, tracker, people: (slug) => store.people(slug) });
+      const now = new Date();
+      const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+      res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="job-applications-${day}.xlsx"` }).send(file);
+    } catch (e) { console.error(e); res.status(500).send('The Excel file could not be made. The terminal has the details.'); }
+  });
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
   app.use(express.static(path.join(ROOT, 'web', 'dist')));
