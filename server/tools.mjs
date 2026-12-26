@@ -6,8 +6,9 @@ import { z } from 'zod';
 import { descriptionFile } from '../scripts/search-jobs.mjs';
 import { htmlToText } from '../scripts/lib.mjs';
 import { slugify } from './store.mjs';
-import { NOTE_LIMIT, emailsIn, fitScore, inventedNumbers, isHttpUrl, isLinkedInProfile, reviewProblem, shortLink, wordCount } from './rules.mjs';
+import { NOTE_LIMIT, emailsIn, fitScore, hasWord, inventedNumbers, isHttpUrl, isLinkedInProfile, reviewProblem, shortLink, wordCount, wordScore } from './rules.mjs';
 import { script } from './scripts.mjs';
+import { checkPosting as isOpen } from './postings.mjs';
 
 const reply = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v, null, 1) }] });
 const wrap = (fn) => async (args) => {
@@ -21,18 +22,19 @@ export function toolsFor(agent, ctx) {
   const dir = store.dir;
   const sh = (name, args) => script(name, args, { dir });
 
-  const searchOne = define('search_jobs', 'Search JSearch and SerpApi together. Set remote=true for remote jobs; otherwise give a city.', {
+  const searchOne = define('search_jobs', 'Search the job boards of about 100 companies, plus JSearch and SerpApi when they have a key. Set remote=true for remote jobs; otherwise give a city.', {
     query: z.string().min(2).describe('Role only, e.g. "backend engineer java"'),
     location: z.string().optional().describe('City, e.g. "Bengaluru"'),
     remote: z.boolean().default(false),
     days: z.number().int().min(1).max(30).default(30),
-  }, async ({ query, location, remote, days }) => {
+    years: z.number().min(0).max(40).optional().describe("The user's years of experience. Jobs that ask for clearly more are marked tooSenior and listed last"),
+  }, async ({ query, location, remote, days, years }) => {
     if (!remote && !location) throw new Error('give a location, or set remote=true');
-    if (++facts.searches > 5) throw new Error('5 searches is the limit per request, to save the monthly quota');
-    const { data, notes } = await sh('search-jobs', ['--query', query, '--location', remote ? 'Remote' : location, '--days', days]);
+    if (++facts.searches > 5) throw new Error('5 searches is the limit per request, to keep each request short');
+    const { data, notes } = await sh('search-jobs', ['--query', query, '--location', remote ? 'Remote' : location, '--days', days, ...(years === undefined ? [] : ['--years', years])]);
     if (remote) facts.remoteSearched = true;
     for (const j of data) facts.jobs.set(j.url, j);
-    const jobs = data.slice(0, 40).map((j) => {
+    const jobs = data.slice(0, 60).map((j) => {
       let about = ''; try { about = fs.readFileSync(descriptionFile(j.url, dir), 'utf8').replace(/\s+/g, ' ').slice(0, 450); } catch { /* none */ }
       return { ...j, about };
     });
@@ -98,6 +100,9 @@ export function toolsFor(agent, ctx) {
         if (!facts.remoteSearched) throw new Error('a remote search must always run first. Call search_jobs with remote=true');
         const bad = jobs.find((j) => !isHttpUrl(j.url) || !(facts.jobs.has(j.url) || facts.seen(j.url)));
         if (bad) throw new Error(`the link for ${bad.company} did not come from a search or a page you opened`);
+        const states = await Promise.all(jobs.map((j) => (ctx.checkPosting || isOpen)(j.url)));
+        const closed = jobs.filter((_, i) => states[i].state === 'closed');
+        if (closed.length) throw new Error(`these jobs are closed, so leave them out: ${closed.map((j) => `${j.company} – ${j.title}`).join('; ')}`);
         cards.push({ type: 'shortlist', jobs: jobs.map((j, i) => ({ number: i + 1, ...j, salary: facts.jobs.get(j.url)?.salary ?? j.salary ?? null, source: facts.jobs.get(j.url)?.source ?? null })) });
         return 'The shortlist will appear under your message. Do not repeat it in text.';
       }),
@@ -173,24 +178,31 @@ export function toolsFor(agent, ctx) {
           now: z.enum(['clear', 'weak', 'missing']).describe('In the current resume: clear = a recruiter sees it at once; weak = there, but buried, vague or partial; missing = not there'),
           evidence: z.string().describe('The words in the Resume document that show it, copied exactly. Empty when missing'),
         })).min(3).max(12),
+        jobWords: z.array(z.string()).min(6).max(20).describe('The words a resume scanner would look for in this job: skills, tools, the role, kinds of work. Each copied exactly from job.md, 1 to 3 words. No benefits, company names or personal traits'),
         verdict: z.string().describe('2 to 3 plain sentences as the person hiring for this job: would you shortlist the current resume, and why or why not'),
         advantage: z.string().describe('1 to 2 sentences: what tailoring can really improve here and what it cannot fix. If the gain is small, say so'),
-      }, async ({ requirements, verdict, advantage }) => {
+      }, async ({ requirements, jobWords, verdict, advantage }) => {
         const problem = reviewProblem(requirements, 'now', store.state.resume?.text || '');
         if (problem) throw new Error(problem);
+        const job = `${store.thread(slug).title}\n${store.readJob(slug, 'job.md') || ''}`;
+        const unknown = jobWords.filter((w) => !hasWord(job, w));
+        if (unknown.length) throw new Error(`these are not in job.md: ${unknown.join(', ')}. Copy the job's own words`);
+        const words = jobWords.filter((w, i) => jobWords.findIndex((x) => hasWord(x, w) && hasWord(w, x)) === i).map((w) => ({ word: w.trim(), now: hasWord(store.state.resume.text, w) }));
         for (const m of store.messages(slug)) if (m.card?.type === 'review' && m.card.status !== 'replaced') { m.card.status = 'replaced'; store.updateMessage(m); }
-        const card = { type: 'review', requirements, verdict, advantage, now: fitScore(requirements, 'now'), resume: resumeId() };
+        const card = { type: 'review', requirements, verdict, advantage, now: fitScore(requirements, 'now'), words, wordsNow: wordScore(words, 'now'), resume: resumeId() };
         // Posted at once, so the user can read it while the resume is being made.
         store.post({ channel: slug, from: 'resume', card });
         facts.score = null;
-        return `Posted: the current resume scores ${card.now}.`;
+        return `Posted: the current resume scores ${card.now}, and has ${card.wordsNow}% of the job's words. It lacks: ${words.filter((w) => !w.now).map((w) => w.word).join(', ') || 'none'}.`;
       }),
       define('write_resume', 'Save resume.html and render resume.pdf. Returns the page count. Must be complete HTML based on the template.', { html: z.string().min(500) }, async ({ html }) => {
         facts.pages = null; facts.score = null;
         if (!currentReview()) throw new Error('call post_review first, so the user has a score for the current resume');
         if (/\{\{\w+\}\}/.test(html)) throw new Error('some {{PLACEHOLDERS}} from the template are still there');
-        const invented = inventedNumbers(html, store.state.resume?.text || '');
+        const invented = inventedNumbers(html, [store.state.resume?.text, ...(store.state.resume?.links || [])].join(' ') || '');
         if (invented.length) throw new Error(`these numbers are not in the user's resume: ${invented.join(', ')}. Use the resume's own numbers, written the same way`);
+        const lost = (store.state.resume?.links || []).filter((l) => /^https?:\/\/([\w-]+\.)?(linkedin|github)\.com\/[^/]+(\/[^/]+)?\/?$/i.test(l) && !html.includes(`href="${l}"`));
+        if (lost.length) throw new Error(`the contact line must link to these, written exactly: ${lost.map((l) => `<a href="${l}">${shortLink(l)}</a>`).join(' ')}`);
         // A draft is kept apart until it is submitted, so an approved PDF is never half-replaced.
         store.writeJob(slug, 'draft.html', html);
         facts.pages = (await sh('make-pdf', [store.jobPath(slug, 'draft.html')])).data.pages;
@@ -210,11 +222,14 @@ export function toolsFor(agent, ctx) {
         const same = (x, y) => x.trim().toLowerCase() === y.trim().toLowerCase();
         const requirements = m.card.requirements.map((r) => { const i = items.find((x) => same(x.requirement, r.requirement)); return i && { ...r, after: i.shown, proof: i.evidence }; });
         if (requirements.includes(undefined) || items.length !== requirements.length) throw new Error(`score exactly these requirements: ${m.card.requirements.map((r) => r.requirement).join(' | ')}`);
-        const problem = reviewProblem(requirements, 'after', htmlToText(html));
+        const text = htmlToText(html);
+        const problem = reviewProblem(requirements, 'after', text);
         if (problem) throw new Error(problem);
-        facts.score = { requirements, now: m.card.now, after: fitScore(requirements, 'after') };
+        const words = m.card.words.map((w) => ({ ...w, after: hasWord(text, w.word) }));
+        facts.score = { requirements, now: m.card.now, after: fitScore(requirements, 'after'), words, wordsNow: m.card.wordsNow, wordsAfter: wordScore(words, 'after') };
+        const absent = words.filter((w) => !w.after).map((w) => w.word).join(', ');
         if (facts.pages !== 1) { showScore(m, facts.score); const last = store.lastCard(slug, 'resume'); if (last) { last.card.score = short(facts.score); store.updateMessage(last); } }
-        return `The current resume scores ${facts.score.now}, the tailored one ${facts.score.after}.${facts.pages === 1 ? ' If something the user really has is still weak because of how it is written, improve it and score again. Otherwise call submit_resume.' : ''}`;
+        return `The current resume scores ${facts.score.now}, the tailored one ${facts.score.after}. Job's exact words: ${facts.score.wordsNow}% before, ${facts.score.wordsAfter}% now.${absent && ` Not in the tailored resume: ${absent}.`}${facts.pages === 1 ? ' If the real experience truly covers one of those words, use it in a sentence about that work. Leave out the rest. If something the user really has is still weak because of how it is written, improve it and score again. Otherwise call submit_resume.' : ''}`;
       }),
       define('submit_resume', 'Post the finished one-page PDF for approval.', {
         changes: z.array(z.string()).min(1).max(6), gaps: z.array(z.string()).describe('Job requirements the resume does not meet'),
@@ -300,9 +315,9 @@ export function toolsFor(agent, ctx) {
 
   /** A score only counts for the resume it was made from. */
   function resumeId() { return createHash('sha1').update(store.state.resume?.text || '').digest('hex').slice(0, 12); }
-  function currentReview() { const m = store.lastCard(slug, 'review'); return m?.card.resume === resumeId() ? m : null; }
-  function showScore(m, { requirements, after }) { Object.assign(m.card, { requirements, after }); store.updateMessage(m); }
-  function short({ now, after, requirements }) { return { now, after, missing: requirements.filter((r) => r.must && r.after === 'missing').map((r) => r.requirement) }; }
+  function currentReview() { const m = store.lastCard(slug, 'review'); return m?.card.resume === resumeId() && m.card.words ? m : null; }
+  function showScore(m, { requirements, after, words, wordsAfter }) { Object.assign(m.card, { requirements, after, words, wordsAfter }); store.updateMessage(m); }
+  function short({ now, after, requirements, words, wordsNow, wordsAfter }) { return { now, after, wordsNow, wordsAfter, added: words.filter((w) => w.after && !w.now).map((w) => w.word), absent: words.filter((w) => !w.after).map((w) => w.word), missing: requirements.filter((r) => r.must && r.after === 'missing').map((r) => r.requirement) }; }
   /** Rewriting a draft in the same run replaces it. */
   function put(card) {
     const i = cards.findIndex((c) => c.entryId === card.entryId);

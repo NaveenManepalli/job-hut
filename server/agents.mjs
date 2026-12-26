@@ -51,7 +51,7 @@ function buildPrompt(agent, store, slug, run) {
     p += section('research.md', store.readJob(slug, 'research.md')?.slice(0, 20_000));
     p += section('people.json', store.readJob(slug, 'people.json'));
     const tailored = store.readJob(slug, 'resume.html');
-    if (agent === 'resume') p += section('Template', read('scripts', 'resume-template.html')) + section('Current resume.html', tailored);
+    if (agent === 'resume') p += section('Links in the resume', resume?.links?.join('\n')) + section('Template', read('scripts', 'resume-template.html')) + section('Current resume.html', tailored);
     else if (agent !== 'research') p += section('Tailored resume', tailored && htmlToText(tailored));
     const entries = store.snapshot().tracker.entries.filter((e) => e.job === slug);
     if (['email', 'linkedin'].includes(agent)) p += section('Tracker entries for this job', entries.length ? JSON.stringify(entries, null, 1) : '');

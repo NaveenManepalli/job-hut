@@ -4,12 +4,14 @@ import { send, useRoom } from './api.js';
 import { Action, AGENTS, Avatar, Text } from './ui.jsx';
 import { Card } from './Cards.jsx';
 import { Preferences, Welcome } from './Profile.jsx';
+import { Health } from './Health.jsx';
 import './styles.css';
 
 const STEPS = [['research', 'Research'], ['people', 'Approve people'], ['resume', 'Resume'], ['resume_review', 'Approve resume'], ['outreach', 'Drafts'], ['sending', 'Send']];
 const QUICK = STEPS.filter(([k]) => ['resume', 'outreach', 'sending'].includes(k));
 const stageAt = (s) => STEPS.findIndex(([k]) => k === s);
 const STATUS = { applied: 'Applied', interviewing: 'Interviewing', rejected: 'Rejected', offer: 'Offer' };
+const POSTING = { open: 'Still listed on the company board', closed: 'This job looks closed', unknown: 'Could not tell if it is still open' };
 const needsYou = (t) => t.stage === 'people' || t.stage === 'resume_review';
 const label = (t, state) => STATUS[state.tracker.jobs[t.slug]?.status] || (state.runs.some((r) => r.channel === t.slug) ? 'Working…' : needsYou(t) ? 'Needs your approval' : t.stage === 'sending' ? 'Ready to send' : STEPS[stageAt(t.stage)][1]);
 
@@ -30,6 +32,7 @@ function Sidebar({ state, view, go }) {
       {item('paste', 'Paste a job')}
       {item('profile', 'Resume and preferences')}
       {item('tracker', 'Tracker')}
+      {item('health', 'Health')}
       <h2>Jobs</h2>
       {threads.map((t) => item(t.slug, <><span className="job-name">{t.company}<span className="sub">{t.title}</span></span><span className={`state${needsYou(t) && !state.runs.some((r) => r.channel === t.slug) ? ' you' : ''}`}>{label(t, state)}</span></>))}
       {!threads.length && <p className="hint pad">Each job you pick gets its own thread here.</p>}
@@ -96,6 +99,7 @@ function ThreadHead({ t, state }) {
         {t.url && <a className="button" href={t.url} target="_blank" rel="noreferrer">Apply link</a>}
       </div>
       <p className="sub">{[t.location, t.salary].filter(Boolean).join(' · ')}</p>
+      {t.url && <p className={`sub posting${t.posting?.state === 'closed' ? ' closed' : ''}`}>{POSTING[t.posting?.state] || 'Not checked yet if it is still open'}{t.posting && ` (checked ${new Date(t.posting.checkedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })})`} <Action className="quiet" run={() => send('check-posting', { slug: t.slug })}>Check now</Action></p>}
       <ol className="steps">{steps.map(([k, v], i) => <li key={k} className={i < at ? 'past' : i === at ? (needsYou(t) || k === 'sending' ? 'now you' : 'now') : ''} aria-current={i === at ? 'step' : undefined}>{v}</li>)}</ol>
     </header>
   );
@@ -116,7 +120,7 @@ function Channel({ state, channel, go }) {
         {messages.map((m) => <Message key={m.id} m={m} state={state} go={go} />)}
         <div aria-live="polite">{runs.map((r) => <div className="msg run" key={r.id}><Avatar who={r.agent} busy={r.status === 'working'} /><p className="grow"><strong>{AGENTS[r.agent].name}</strong><span className="sub">{r.activity}</span></p><Action className="quiet" run={() => send('stop', { runId: r.id })}>Stop</Action></div>)}</div>
       </div>
-      <Composer key={channel} channel={channel} thread={thread} scored={state.messages.some((m) => m.channel === channel && m.card?.type === 'review')} />
+      <Composer key={channel} channel={channel} thread={thread} scored={state.messages.some((m) => m.channel === channel && m.card?.type === 'review' && m.card.words)} />
     </main>
   );
 }
@@ -167,7 +171,7 @@ function App() {
       {offline}
       <div className="app">
         <Sidebar state={state} view={shown} go={go} />
-        {shown === 'profile' ? <Preferences key={state.room.resume.addedAt} state={state} onSearch={() => go('main')} /> : shown === 'paste' ? <PasteJob go={go} /> : shown === 'tracker' ? <Tracker state={state} go={go} /> : <Channel state={state} channel={state.threads[shown] ? shown : 'main'} go={go} />}
+        {shown === 'profile' ? <Preferences key={state.room.resume.addedAt} state={state} onSearch={() => go('main')} /> : shown === 'paste' ? <PasteJob go={go} /> : shown === 'tracker' ? <Tracker state={state} go={go} /> : shown === 'health' ? <Health /> : <Channel state={state} channel={state.threads[shown] ? shown : 'main'} go={go} />}
       </div>
     </>
   );

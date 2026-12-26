@@ -20,6 +20,10 @@ test('merge keeps the fuller version and says both APIs found it', () => {
   assert.equal(jobs.length, 1); assert.equal(duplicates, 1);
   assert.equal(jobs[0].api, 'both'); assert.equal(jobs[0].salary, '₹10L'); assert.equal(jobs[0].url, 'https://a.com/1');
 });
+test('similar openings on one company board both stay', () => {
+  const job = (n, title) => ({ title, company: 'Acme', url: `https://jobs.lever.co/acme/${n}`, api: 'companies', description: '' });
+  assert.equal(mergeJobs([job(1, 'Software Engineer, Payments'), job(2, 'Software Engineer, Payments Risk')]).jobs.length, 2);
+});
 test('different seniority is not a duplicate', () => {
   assert.equal(titleSimilarity('Senior Backend Engineer', 'Backend Engineer'), 0);
   assert.equal(titleSimilarity('SDE 2', 'SDE 3'), 0);
@@ -32,7 +36,7 @@ test('ages and cities', () => {
   assert.equal(ageDays('3 days ago'), 3); assert.equal(ageDays('2 weeks ago'), 14); assert.equal(ageDays(null), null);
   assert.equal(serpLocation('Bengaluru'), 'Bengaluru, Karnataka, India'); assert.equal(serpLocation('Remote'), 'India');
 });
-test('search uses both APIs, pages with cursors, and survives one failing', async (t) => {
+test('search uses every source, pages with cursors, and survives one failing', async (t) => {
   const calls = [];
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
   let serpDown = false;
@@ -42,12 +46,20 @@ test('search uses both APIs, pages with cursors, and survives one failing', asyn
     return json({ data: { jobs: [{ job_title: `Dev ${u.searchParams.get('cursor') || 'one'}`, employer_name: 'A', job_apply_link: `https://a.com/${u.searchParams.get('cursor')}` }], cursor: 'next' } });
   });
   process.env.JSEARCH_RAPIDAPI_KEY = 'k1'; process.env.SERPAPI_KEY = 'k2';
-  const r = await search({ query: 'dev', location: 'Pune' });
-  assert.deepEqual(r.found, { jsearch: 2, serpapi: 1 });
+  const own = async () => [{ title: 'Dev', company: 'B', url: 'https://jobs.lever.co/b/1', source: 'B careers (Lever)', api: 'companies', postedAt: '2020-01-01', description: '' }];
+  const r = await search({ query: 'dev', location: 'Pune' }, own);
+  assert.deepEqual(r.found, { companies: 1, jsearch: 2, serpapi: 1 });
+  const b = r.jobs.find((j) => j.company === 'B');
+  assert.equal(r.duplicates, 1); assert.equal(b.url, 'https://jobs.lever.co/b/1', 'the company page wins'); assert.equal(b.postedAt, '2020-01-01', 'still on the board, so still open');
   assert.equal(calls.filter((c) => c.u.hostname.startsWith('jsearch')).length, 2);
   assert.equal(calls.find((c) => c.u.hostname.startsWith('jsearch')).o.headers['X-RapidAPI-Key'], 'k1');
   serpDown = true;
-  assert.equal((await search({ query: 'dev', location: 'Remote' })).jobs.length, 2);
+  const down = async () => { throw new Error('offline'); };
+  assert.equal((await search({ query: 'dev', location: 'Remote' }, down)).jobs.length, 2);
+  delete process.env.JSEARCH_RAPIDAPI_KEY; delete process.env.SERPAPI_KEY;
+  const before = calls.length;
+  assert.equal((await search({ query: 'dev', location: 'Pune' }, own)).jobs.length, 1);
+  assert.equal(calls.length, before, 'no key, no paid request');
 });
 test('board URLs', () => {
   assert.deepEqual(parseBoardUrl('https://job-boards.greenhouse.io/acme/jobs/12?gh=1'), { board: 'greenhouse', slug: 'acme', id: '12' });

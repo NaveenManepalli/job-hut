@@ -1,8 +1,9 @@
-// node scripts/search-jobs.mjs --query "frontend developer" --location "Bengaluru" [--days 14]
-// Searches JSearch and SerpApi together, removes duplicates, prints a JSON array.
+// node scripts/search-jobs.mjs --query "frontend developer" --location "Bengaluru" [--days 14] [--years 2]
+// Searches the company job boards (no key), plus JSearch and SerpApi when they have a key. Removes duplicates, prints a JSON array.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { asksTooMuch, createJobFetch, experience } from '../job-fetch-api/lib/index.mjs';
 import { args, companyKey, dataDir, getJson, isMain, loadEnv, print, run, titleSimilarity, warn } from './lib.mjs';
 
 const STATES = {
@@ -67,16 +68,34 @@ export function mergeJobs(list) {
   let duplicates = 0;
   for (const job of list) {
     if (!job.title || !job.company || !job.url) continue;
-    const i = out.findIndex((o) => o.url === job.url || (companyKey(o.company) === companyKey(job.company) && titleSimilarity(o.title, job.title) >= 0.6));
+    // Two posts on a company's own board are two openings, however alike the titles are.
+    const i = out.findIndex((o) => o.url === job.url || (!(o.api === 'companies' && job.api === 'companies') && companyKey(o.company) === companyKey(job.company) && titleSimilarity(o.title, job.title) >= 0.6));
     if (i < 0) { out.push(job); continue; }
     duplicates++;
     const [best, other] = detail(job) > detail(out[i]) ? [job, out[i]] : [out[i], job];
     const merged = { ...best };
     for (const k of ['salary', 'postedAt', 'companyWebsite', 'location']) merged[k] ??= other[k];
     merged.api = best.api === other.api ? best.api : 'both';
+    // The company's own page is the safest place to apply.
+    const own = [best, other].find((j) => j.api === 'companies');
+    if (own) Object.assign(merged, { url: own.url, source: own.source, api: 'companies' });
     out[i] = merged;
   }
   return { jobs: out, duplicates };
+}
+
+export const jobFetch = () => createJobFetch({ dir: path.join(dataDir(), 'cache', 'job-fetch') });
+
+/** Jobs saved from the companies' own boards. The app refreshes them in the background; this only fills gaps. */
+async function companyJobs(query, location, days, years) {
+  const jobs = jobFetch();
+  const report = await jobs.refresh({ maxAge: 24 * 3_600_000, wait: 45_000 });
+  if (report.failed.length) warn(`Note: ${report.failed.length} company boards could not be read`);
+  if (jobs.status().every((c) => !c.readAt)) throw new Error('Company boards could not be reached');
+  const remote = isRemote(location);
+  // A job still on the company's board is open, so the widest date range means any age.
+  const { jobs: found } = await jobs.search({ query, location: remote ? 'India' : location, remote, days: days < 30 ? days : undefined, limit: 25, describe: true, years });
+  return found.map((j) => ({ title: j.title, company: j.company, location: j.location, remote: j.remote, salary: j.salary, postedAt: j.postedAt, url: cleanUrl(j.url), source: j.source, api: 'companies', companyWebsite: null, description: j.description }));
 }
 
 async function jsearch(query, location) {
@@ -126,32 +145,38 @@ const hash = (s) => createHash('sha1').update(s).digest('hex');
 /** Full descriptions are kept on disk so later steps don't spend another API call. */
 export const descriptionFile = (url, dir = dataDir()) => path.join(dir, 'cache', 'descriptions', `${hash(url)}.txt`);
 
-export async function search({ query, location, days = 30 }) {
-  const [a, b] = await Promise.allSettled([jsearch(query, location), serpapi(query, location)]);
-  for (const r of [a, b]) if (r.status === 'rejected') warn(`Warning: ${r.reason.message}`);
-  const found = { jsearch: a.value?.length ?? 0, serpapi: b.value?.length ?? 0 };
-  if (a.status === 'rejected' && b.status === 'rejected') {
-    warn('Warning: both job APIs failed, so there are no results');
-    return { jobs: [], found, duplicates: 0, failed: true };
-  }
-  const { jobs, duplicates } = mergeJobs([...(a.value || []), ...(b.value || [])]);
-  return { jobs: jobs.filter((j) => { const age = ageDays(j.postedAt); return age === null || age <= days; }), found, duplicates };
+export async function search({ query, location, days = 30, years }, companies = companyJobs) {
+  const keyed = [];
+  if (process.env.JSEARCH_RAPIDAPI_KEY) keyed.push(['jsearch', jsearch]);
+  if (process.env.SERPAPI_KEY) keyed.push(['serpapi', serpapi]);
+  const sources = [['companies', companies], ...keyed];
+  const results = await Promise.allSettled(sources.map(([, fn]) => fn(query, location, days, years)));
+  const found = {}, lists = [];
+  results.forEach((r, i) => {
+    const [name] = sources[i];
+    if (r.status === 'rejected') warn(`Warning: ${r.reason.message}`);
+    found[name] = r.value?.length ?? 0;
+    lists.push(...(r.value || []).filter((j) => { const age = name === 'companies' ? null : ageDays(j.postedAt); return age === null || age <= days; }));
+  });
+  if (results.every((r) => r.status === 'rejected')) warn('Warning: every job source failed, so there are no results');
+  return { ...mergeJobs(lists), found };
 }
 
 if (isMain(import.meta.url)) run(async () => {
   loadEnv();
-  const { query, location = 'India', days = '30' } = args(['query', 'location', 'days']);
+  const { query, location = 'India', days = '30', years } = args(['query', 'location', 'days', 'years']);
   if (!query) throw new Error('--query is required');
   if (!(Number(days) > 0)) throw new Error('--days must be a positive number');
+  if (years !== undefined && !(years !== '' && Number(years) >= 0)) throw new Error('--years must be 0 or more');
   // Repeating a search within 6 hours reuses the answer: free plans have ~100 calls a month.
   const sources = [!!process.env.JSEARCH_RAPIDAPI_KEY, !!process.env.SERPAPI_KEY];
-  const cache = path.join(dataDir(), 'cache', 'searches', `${hash(JSON.stringify([query.toLowerCase(), location.toLowerCase(), days, sources]))}.json`);
+  const cache = path.join(dataDir(), 'cache', 'searches', `${hash(JSON.stringify([query.toLowerCase(), location.toLowerCase(), days, sources, 'companies', ...(years === undefined ? [] : [Number(years)])]))}.json`);
   let result;
   if (fs.existsSync(cache) && Date.now() - fs.statSync(cache).mtimeMs < 6 * 3_600_000) {
     result = JSON.parse(fs.readFileSync(cache, 'utf8'));
     warn('Reused a search from the last 6 hours');
   } else {
-    result = await search({ query, location, days: Number(days) });
+    result = await search({ query, location, days: Number(days), years: years === undefined ? undefined : Number(years) });
     if (result.jobs.length) { fs.mkdirSync(path.dirname(cache), { recursive: true }); fs.writeFileSync(cache, JSON.stringify(result)); }
   }
   for (const j of result.jobs) if (j.description) {
@@ -159,6 +184,15 @@ if (isMain(import.meta.url)) run(async () => {
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, j.description);
   }
-  warn(`JSearch: ${result.found.jsearch}, SerpApi: ${result.found.serpapi}, duplicates removed: ${result.duplicates}`);
-  print(result.jobs.map(({ description, ...j }) => j));
+  // Nothing is dropped: jobs that ask for clearly more years go last, and unknown ones stay where they were.
+  let jobs = result.jobs.map((j) => ({ ...j, experience: experience(j.title, j.description) }));
+  if (years !== undefined) {
+    jobs = jobs.map((j) => ({ ...j, tooSenior: asksTooMuch(j.experience, Number(years)) }));
+    jobs.sort((a, b) => a.tooSenior - b.tooSenior);
+    const n = jobs.filter((j) => j.tooSenior).length;
+    if (n) warn(`${n} ask for clearly more than ${years} years, listed last`);
+  }
+  const names = { companies: 'Company boards', jsearch: 'JSearch', serpapi: 'SerpApi' };
+  warn(`${Object.entries(result.found).map(([k, n]) => `${names[k]}: ${n}`).join(', ')}, duplicates removed: ${result.duplicates}`);
+  print(jobs.map(({ description, ...j }) => j));
 });

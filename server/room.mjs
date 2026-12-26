@@ -24,10 +24,13 @@ export class Room {
     store.state.runs = [];
     for (const t of Object.values(store.state.threads)) if (t.stage === 'outreach') t.stage = 'sending';
     for (const r of lost) this.failed(r, 'the app was closed while it was working');
+    for (const text of store.recovered || []) { this.say('main', text, { tone: 'error' }); store.emit('problem', { source: 'storage', detail: text }); }
   }
 
   name(slug) { const t = this.store.thread(slug); return `${t.company} – ${t.title}`; }
   say(channel, text, extra = {}) { return this.store.post({ channel, from: 'room', text, ...extra }); }
+  /** For the history. Nothing in the room depends on it. */
+  log(run, status, extra = {}) { this.store.emit('run', { run, status, ...extra }); }
   busy(agent, channel) { return this.store.state.runs.some((r) => r.agent === agent && r.channel === channel); }
 
   // ---- Running agents -------------------------------------------------------------------------
@@ -35,6 +38,7 @@ export class Room {
   start(agent, channel, input) {
     const run = { id: randomUUID(), agent, channel, status: 'waiting', activity: 'Waiting to start', input };
     this.store.state.runs.push(run);
+    this.log(run, 'waiting');
     this.store.runsChanged();
     const done = new Promise((resolve) => this.waiters.set(run.id, resolve));
     this.pump();
@@ -47,6 +51,7 @@ export class Room {
       if (runs.filter((r) => r.status === 'working').length >= MAX_AT_ONCE) return;
       if (run.status !== 'waiting' || runs.some((r) => r.status === 'working' && r.agent === run.agent && r.channel === run.channel)) continue;
       run.status = 'working'; run.activity = 'Reading the room';
+      this.log(run, 'working');
       this.store.runsChanged();
       this.work(run);
     }
@@ -58,18 +63,20 @@ export class Room {
     const slug = channel === 'main' ? null : channel;
     const abort = new AbortController();
     this.aborts.set(run.id, abort);
-    let ok = false;
+    let ok = false, made = null;
     try {
       const out = await this.runAgent({ agent, store, slug, run, signal: abort.signal, onActivity: (activity) => { if (run.activity !== activity) { run.activity = activity; store.runsChanged(); } } });
       if (out.text) store.post({ channel, from: agent, text: out.text });
       if (!store.state.introduced.includes(agent)) store.state.introduced.push(agent);
+      made = out.cards.map((c) => c.type).concat(out.facts?.opened ? 'thread' : []).join(', ') || null;
       this.publish(run, out.cards, out.facts);
       const missing = this.missing(run, out);
-      if (missing) this.failed(run, missing); else ok = true;
+      if (missing) { this.failed(run, missing); this.log(run, 'failed', { error: missing, made }); } else { ok = true; this.log(run, 'done', { made }); }
       if (ok && slug && store.thread(slug).quick && store.thread(slug).stage === 'resume' && out.cards.some((c) => c.type === 'resume')) this.afterQuickResume(slug);
     } catch (e) {
       if (e.cards) this.publish(run, e.cards, e.facts);
       this.failed(run, e.message);
+      this.log(run, e.stopped ? 'stopped' : 'failed', { error: e.message, made });
     } finally {
       this.aborts.delete(run.id);
       store.state.runs = store.state.runs.filter((r) => r.id !== run.id);
@@ -124,7 +131,7 @@ export class Room {
   }
 
   failed(run, why) {
-    this.say(run.channel, `**@${run.agent}** didn't finish: ${why}`, { retry: { agent: run.agent, input: run.input }, tone: 'error' });
+    this.say(run.channel, `**@${run.agent}** didn't finish: ${why}`, { retry: { agent: run.agent, input: run.input, runId: run.id }, tone: 'error' });
   }
 
   stop(id) {
@@ -133,6 +140,7 @@ export class Room {
     if (run.status === 'working') return this.aborts.get(id)?.abort();
     this.store.state.runs = this.store.state.runs.filter((r) => r.id !== id);
     this.failed(run, 'stopped');
+    this.log(run, 'stopped');
     this.store.runsChanged();
     this.waiters.get(id)?.(false); this.waiters.delete(id);
   }
@@ -141,6 +149,7 @@ export class Room {
     const m = this.store.state.messages.find((x) => x.id === messageId);
     if (!m?.retry) throw new UserError('Nothing to retry here.');
     const { agent, input } = m.retry;
+    input.retryOf = m.retry.runId;
     const t = this.store.thread(m.channel);
     if (t && !agentAllowed(agent, t.stage)) throw new UserError('This job is waiting for your approval first.');
     delete m.retry;
@@ -151,8 +160,8 @@ export class Room {
   }
 
   // ---- Profile --------------------------------------------------------------------------------
-  setResume({ text, fileName, pages }) {
-    this.store.set({ resume: { text, fileName, pages, addedAt: new Date().toISOString() }, suggested: null });
+  setResume({ text, fileName, pages, links }) {
+    this.store.set({ resume: { text, fileName, pages, links, addedAt: new Date().toISOString() }, suggested: null });
     this.store.post({ from: 'you', text: `Added my resume: ${fileName}` });
     this.start('scout', 'main', { task: 'The user just added their resume. Set up the profile: call suggest_preferences, then summarise it.' });
   }

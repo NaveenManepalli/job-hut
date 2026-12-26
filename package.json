@@ -5,13 +5,15 @@
   "type": "module",
   "description": "A local workplace for six job-hunting agents and you. You make every decision.",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.13"
   },
   "scripts": {
-    "start": "node server/index.mjs",
+    "start": "node --disable-warning=ExperimentalWarning server/index.mjs",
     "dev": "vite web",
     "build": "vite build web",
-    "test": "node --test --test-concurrency=4 \"test/*.test.mjs\""
+    "backup": "node scripts/backup.mjs",
+    "restore": "node scripts/backup.mjs restore",
+    "test": "node --test --test-concurrency=4 \"test/*.test.mjs\" \"job-fetch-api/test/*.test.mjs\""
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.357",

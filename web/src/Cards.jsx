@@ -60,6 +60,7 @@ function People({ message, card, channel }) {
 const Status = ({ card }) => (card.status === 'approved' ? <p className="hint ok">You approved this.</p> : card.status === 'replaced' ? <p className="hint">Replaced by a newer version.</p> : null);
 
 const Bar = ({ label, n }) => <div className="fit"><span>{label}</span><span className="track"><span style={{ width: `${n || 0}%` }} /></span><strong>{n == null ? '…' : `${n}%`}</strong></div>;
+const Words = ({ s }) => (s.wordsNow == null ? null : <><h3>The job's exact words</h3><Bar label="Current resume" n={s.wordsNow} /><Bar label="Tailored resume" n={s.wordsAfter} /></>);
 const gained = (s) => (s.after > s.now ? `+${s.after - s.now} points from tailoring.` : s.after < s.now ? `${s.now - s.after} points lower after tailoring. Ask @resume to fix it.` : 'Same score after tailoring.');
 
 function Resume({ message, card, channel }) {
@@ -70,7 +71,7 @@ function Resume({ message, card, channel }) {
       <div className="resume-card">
         {!old && <iframe title="Tailored resume" src={`${src}#toolbar=0&navpanes=0&view=FitH`} />}
         <div className="grow">
-          {card.score && <><h3>Score for this job</h3><Bar label="Current resume" n={card.score.now} /><Bar label="Tailored resume" n={card.score.after} /><p><strong>{gained(card.score)}</strong>{card.score.missing.length > 0 && ` Must-haves you don't show: ${card.score.missing.join(', ')}.`}</p></>}
+          {card.score && <><h3>Score for this job</h3><Bar label="Current resume" n={card.score.now} /><Bar label="Tailored resume" n={card.score.after} /><p><strong>{gained(card.score)}</strong>{card.score.missing.length > 0 && ` Must-haves you don't show: ${card.score.missing.join(', ')}.`}</p><Words s={card.score} />{card.score.added?.length > 0 && <p><strong>Newly added, check they are true for you:</strong> {card.score.added.join(', ')}.</p>}{card.score.absent?.length > 0 && <p>Still not in your resume: {card.score.absent.join(', ')}.</p>}</>}
           <h3>What changed</h3><ul>{card.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>
           <h3>Gaps</h3>{card.gaps.length ? <ul>{card.gaps.map((c, i) => <li key={i}>{c}</li>)}</ul> : <p>None found.</p>}
           {!old && <p className="links"><a href={src} target="_blank" rel="noreferrer">Open the PDF</a><a href={src} download={`resume-${channel}.pdf`}>Download</a>{card.url && <a href={card.url} target="_blank" rel="noreferrer">Apply here with this resume</a>}</p>}
@@ -117,12 +118,13 @@ function Review({ card }) {
       <h3>Your resume for this job</h3>
       <Bar label="Current resume" n={card.now} /><Bar label="Tailored resume" n={card.after} />
       <p><strong>{card.after == null ? 'The tailored score appears once that resume is written.' : gained(card)}</strong> {card.advantage}</p>
+      <Words s={card} />
       <h3>As the person hiring</h3><p>{card.verdict}</p>
       <div className="scroll"><table>
         <thead><tr><th>The job asks for</th><th>Current</th><th>Tailored</th></tr></thead>
         <tbody>{card.requirements.map((r, i) => <tr key={i}><td>{r.requirement}{!r.must && <span className="tag">nice to have</span>}{r.evidence && r.now !== 'missing' && <span className="sub">“{r.evidence}”</span>}</td><td className={`fit-${r.now}`}>{SHOWN[r.now]}</td><td className={r.after && `fit-${r.after}`}>{SHOWN[r.after] || '…'}</td></tr>)}</tbody>
       </table></div>
-      <p className="hint">The percentage is how much of what the job asks for a recruiter can see in your resume, with must-haves counted double. It is not your chance of being selected.</p>
+      <p className="hint">The percentage is how much of what the job asks for a recruiter can see in your resume, with must-haves counted double. The second score is how many of the job's exact words are in it, which is what resume scanners look for. Neither is your chance of being selected, and other sites score in their own way.</p>
       <Status card={card} />
     </div>
   );

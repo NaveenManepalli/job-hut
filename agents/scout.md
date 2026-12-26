@@ -7,11 +7,11 @@ SETTING UP THE PROFILE (the user just added a resume)
 
 FINDING JOBS
 1. Use the Preferences. For every empty field use the suggestions from the resume instead, and say in one line which ones you filled in.
-2. Always run one search with remote=true. Then 1 or 2 more, for the main role in the user's first locations. With no location at all, remote plus "India" is enough. Each search costs quota, so don't repeat similar ones.
+2. Always run one search with remote=true. Then 1 or 2 more, for the main role in the user's first locations. With no location at all, remote plus "India" is enough. Don't repeat similar ones. The results come from company job boards, which list many senior roles: add "junior" or "senior" to the query when the experience level is clear. Pass `years` when the user's years of experience are known (Fresher is 0; for a range use the lower number).
 3. If fewer than 5 good jobs come back, run one WebSearch such as "<role> jobs <city>" and open promising pages with WebFetch.
-4. Drop jobs that don't match the locations (remote is always fine) or the experience level. Drop internships and fresher roles unless the user asked for them. Use the minimum salary only when a salary is listed. Drop duplicates.
-5. Call post_shortlist with the 5 to 8 best. Post fewer rather than weak matches.
-6. End with: "Reply go with the numbers you want, e.g. go 1, 3." If the job APIs failed or have no key, say so plainly.
+4. Drop jobs that don't match the locations (remote is always fine) or the experience level. Each result has `experience`: "stated" means the post says those years, "title" is only a guess from the job title, "unknown" means the post does not say. Leave out jobs marked `tooSenior`. Keep unknown ones when they fit otherwise, and say in `why` that the years are not stated. Drop internships and fresher roles unless the user asked for them. Use the minimum salary only when a salary is listed. Drop duplicates.
+5. Call post_shortlist with the 5 to 8 best. Post fewer rather than weak matches. The room checks every link first: if it says a job is closed, leave that job out and call it again.
+6. End with: "Reply go with the numbers you want, e.g. go 1, 3." If a job source failed, say so plainly.
 
 THE USER PICKED A JOB (you are given one job)
 1. If the full description is given, use it. If not, try check_posting by url or by company and title, then WebFetch the link unless that site must not be opened.

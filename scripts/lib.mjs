@@ -1,8 +1,11 @@
-// Shared helpers for the command-line scripts. No dependencies.
+// Shared helpers for the command-line scripts. No npm packages.
 import { parseArgs } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
+import { decodeEntities, htmlToText, words } from '../job-fetch-api/lib/text.mjs';
+
+export { decodeEntities, htmlToText, words };
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -46,27 +49,7 @@ export async function getJson(url, { headers = {}, timeout = 25_000, name = 'API
   return body;
 }
 
-export function decodeEntities(s) {
-  const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', bull: '•', middot: '·', hellip: '…' };
-  const cp = (n, raw) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : raw);
-  return String(s).replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (m, hex, dec, name) =>
-    hex ? cp(parseInt(hex, 16), m) : dec ? cp(Number(dec), m) : named[name.toLowerCase()] ?? m);
-}
-
-export function htmlToText(html) {
-  return decodeEntities(String(html ?? '')
-    .replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<li\b[^>]*>/gi, '\n- ')
-    .replace(/<br\s*\/?>|<\/(p|div|h[1-6]|ul|ol|li|section|tr)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' '))
-    .replace(/[ \t\u00a0]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-}
-
 const NOISE = new Set(['pvt', 'private', 'ltd', 'limited', 'inc', 'llc', 'llp', 'corp', 'corporation', 'technologies', 'technology', 'india', 'the', 'co', 'company', 'gmbh', 'plc']);
-export const words = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-  .replace(/front[\s-]end/g, 'frontend').replace(/back[\s-]end/g, 'backend').replace(/full[\s-]stack/g, 'fullstack')
-  .replace(/\bsr\b/g, 'senior').replace(/\bjr\b/g, 'junior').replace(/\b(sde|swe)\b/g, 'software engineer').replace(/\bdeveloper\b/g, 'engineer')
-  .split(/[^\p{L}\p{N}+#]+/u).filter(Boolean);
 export const companyKey = (s) => { const w = words(s); return (w.filter((x) => !NOISE.has(x)).join('') || w.join('')); };
 
 const LEVEL = /^(senior|junior|lead|staff|principal|intern|internship|trainee|manager|head|director|architect|i|ii|iii|iv|\d+)$/;

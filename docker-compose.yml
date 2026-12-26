@@ -2,7 +2,9 @@ services:
   job-hut:
     build: .
     init: true
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     ports:
       - "127.0.0.1:4310:4310" # this computer only
     volumes:

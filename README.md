@@ -2,11 +2,13 @@
 
 A workplace for six job-hunting agents and you, running on your own computer. The agents search, research and write. You make every decision, and nothing is ever sent for you.
 
-The full plan is in [PLAN.md](PLAN.md).
+The new Job Fetch service (Python) is a separate project, in its own folder next to this one. Job Hut does not need it.
+
+The first plan is in [PLAN.md](PLAN.md). What is being built now, and how far it is, is in [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
 
 ## Start it
 
-You need Node 22.12 or newer, and to be signed in to Claude Code on this computer (run `claude` once).
+You need Node 22.13 or newer, and to be signed in to Claude Code on this computer (run `claude` once).
 
 ```bash
 npm install
@@ -14,12 +16,14 @@ npm run build
 npm start
 ```
 
-Copy `.env.example` to `.env`, add your keys, and open <http://localhost:4310>.
+Open <http://localhost:4310>. No keys are needed: Job Hut reads the public job boards of about 100 companies that hire in India, using the [Job Fetch API](job-fetch-api/README.md) in this folder.
+
+To find jobs at more companies, copy `.env.example` to `.env` and add any of these keys:
 
 | Key | Needed? | Where |
 |---|---|---|
-| `JSEARCH_RAPIDAPI_KEY` | One of these two | JSearch on RapidAPI, free Basic plan |
-| `SERPAPI_KEY` | One of these two | serpapi.com, free plan |
+| `JSEARCH_RAPIDAPI_KEY` | Optional, adds more jobs | JSearch on RapidAPI, free Basic plan |
+| `SERPAPI_KEY` | Optional, adds more jobs | serpapi.com, free plan |
 | `HUNTER_API_KEY` | Optional | hunter.io, needs a work email |
 
 Restart after you change `.env`.
@@ -33,6 +37,8 @@ A container can't see this computer's Claude Code login. Run `claude setup-token
 ```bash
 docker compose up --build
 ```
+
+To start the separate Job Fetch service with it, see `docker-compose.both.yml`.
 
 ## Use it
 
@@ -60,6 +66,13 @@ Everything also works by typing:
 | `@prep they replied, interview Friday` | Topics, questions and a plan |
 | `@prep mock interview` | One question at a time |
 
+## Is it working, and is my data safe?
+
+Open **Health** in the menu. It shows each part of the app, the background work and recent problems.
+
+- Your data is backed up once a day to `workspace/backups/`, and the newest 7 are kept. `npm run backup` makes one now. To put one back, stop Job Hut and run `npm run restore -- 2026-12-26` with the date you want.
+- Once a day Job Hut checks whether your saved jobs are still open, and tells you in the thread when one is gone. It never changes your own status. Many sites don't give a clear answer, and then it says so.
+
 ## Rules that the code enforces
 
 The agents are told these rules, and the server also checks them, so a wrong answer can't get around them:
@@ -71,8 +84,11 @@ The agents are told these rules, and the server also checks them, so a wrong ans
 - A connection note is at most 200 characters, LinkedIn's limit for free accounts, and carries your portfolio link if you saved one.
 - An email address is saved only if Hunter returned it or you typed it in the thread. A profile link is saved only if a search showed it.
 - Both scores are worked out by code from one requirement table. Each match must quote the resume being scored, the tailored one is scored after it is written, and a skill missing from your real resume stays missing.
+- A second score counts how many of the job's exact words each resume contains, the way resume scanners do. Words that are new in the tailored resume are listed for you to check.
+- Your LinkedIn and GitHub links must be in every tailored resume.
 - A resume must be one page. A number that isn't in your real resume is rejected.
 - Every job search includes a remote search.
+- A job whose own page or job board says it is gone can't be put on a shortlist.
 - At most 2 follow-ups per person, and none after a reply or once a job is interviewing, rejected or offered.
 
 The code can't check every sentence. Read the resume before you approve it.
@@ -85,7 +101,8 @@ The code can't check every sentence. Read the resume before you approve it.
 | `scripts/` | Helper scripts. Each one also runs on its own, e.g. `node scripts/tracker.mjs jobs` |
 | `server/` | The room: approvals, agents, web server |
 | `web/` | The page |
-| `workspace/` | Your data: `jobs/<company>-<role>/`, `tracker.json`, `room.json`. Never committed |
+| `job-fetch-api/` | The built-in job fetcher (Node.js), used for every search |
+| `workspace/` | Your data: `jobs/<company>-<role>/`, `tracker.json`, `room.json`, `jobhut.db` (history), `backups/`. Never committed |
 
 `npm test` runs the tests. `npm run dev` runs the page with live reload next to `npm start`.
 

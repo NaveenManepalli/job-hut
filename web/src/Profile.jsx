@@ -52,7 +52,7 @@ export function Preferences({ state, onSearch }) {
     <main className="page">
       <h1>What are you looking for?</h1>
       <p className="lead">Leave anything empty and @scout goes by your resume. Remote jobs are always searched too.</p>
-      {noKeys && <p className="notice">No job search key is set, so @scout can only use a basic web search. Add <code>JSEARCH_RAPIDAPI_KEY</code> or <code>SERPAPI_KEY</code> to the <code>.env</code> file and restart.</p>}
+      {noKeys && <p className="notice">@scout searches the job boards of about 100 companies hiring in India. No key is needed. For a job from any other company, use Paste a job.</p>}
       <form onSubmit={(e) => e.preventDefault()}>
         <Chips label="Roles" value={p.roles} onChange={set('roles')} options={pick('roles')} placeholder="Type a role and press Enter" />
         <Chips label="Skills" value={p.skills} onChange={set('skills')} options={pick('skills')} placeholder="Type a skill and press Enter" hint={reading ? '@scout is reading your resume and will suggest some.' : null} />

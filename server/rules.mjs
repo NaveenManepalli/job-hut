@@ -52,6 +52,11 @@ export function reviewProblem(requirements, when, text) {
   }
   return null;
 }
+const plain = (s) => ` ${s.toLowerCase().normalize('NFKC').replace(/full[\s-]?stack/g, 'full stack').replace(/[^\p{L}\p{N}+#.]+/gu, ' ').split(' ').map((w) => w.replace(/^\.+|\.+$/g, '')).map((w) => (w.length > 3 && /[^s]s$/.test(w) && !w.endsWith('.js') ? w.slice(0, -1) : w)).filter(Boolean).join(' ')} `;
+/** Whether a text contains a job's exact word, the way a resume scanner looks for it. Plurals and hyphens don't matter; SQL is not found in PostgreSQL. */
+export const hasWord = (text, word) => plain(text).includes(plain(word));
+/** 0-100: how many of the job's exact words a resume contains. */
+export const wordScore = (words, when) => Math.round((100 * words.filter((w) => w[when]).length) / words.length);
 /** 0-100: how much of what the job asks for a recruiter can see. Must-haves count double. */
 export function fitScore(requirements, when) {
   const weight = (r) => (r.must ? 2 : 1);

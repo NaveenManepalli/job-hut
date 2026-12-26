@@ -5,9 +5,22 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { dataDir, words } from '../scripts/lib.mjs';
 import { readTracker } from '../scripts/tracker.mjs';
+import { backupFiles } from './backup.mjs';
 
 export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const slugify = (s) => words(s).join('-').replace(/[^a-z0-9-]/g, '').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 80).replace(/-$/, '');
+
+/** A damaged file is kept under another name, and the newest good backup takes its place. Without a backup nothing is changed. */
+function recover(dir, name) {
+  const file = path.join(dir, name);
+  const broken = (f) => { try { JSON.parse(fs.readFileSync(f, 'utf8')); return false; } catch { return true; } };
+  if (!fs.existsSync(file) || !broken(file)) return null;
+  const from = backupFiles(dir, name).find((f) => !broken(f));
+  if (!from) throw new Error(`${file} is damaged and there is no backup of it. Nothing was changed. Fix or move that file, then start again.`);
+  fs.renameSync(file, `${file}.damaged-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  fs.copyFileSync(from, file);
+  return `${name} was damaged, so the backup of ${path.basename(path.dirname(from))} was used. Anything newer may be missing. The damaged file is kept in the workspace folder.`;
+}
 
 export class Store extends EventEmitter {
   constructor(dir = dataDir()) {
@@ -15,6 +28,7 @@ export class Store extends EventEmitter {
     this.dir = dir;
     this.file = path.join(dir, 'room.json');
     fs.mkdirSync(path.join(dir, 'jobs'), { recursive: true });
+    this.recovered = ['room.json', 'tracker.json'].map((f) => recover(dir, f)).filter(Boolean);
     const empty = { resume: null, preferences: null, suggested: null, threads: {}, messages: [], runs: [], pendingLink: null, pendingFollowUp: null, introduced: [] };
     this.state = { ...empty, ...(fs.existsSync(this.file) ? JSON.parse(fs.readFileSync(this.file, 'utf8')) : {}) };
   }

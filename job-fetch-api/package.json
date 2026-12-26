@@ -1,0 +1,14 @@
+{
+  "name": "job-fetch-api",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Open jobs in India from public company job boards. No API key, no sign-up, no dependencies.",
+  "engines": { "node": ">=22.12" },
+  "exports": { ".": "./lib/index.mjs", "./text": "./lib/text.mjs", "./server": "./server.mjs" },
+  "bin": { "job-fetch-api": "cli.mjs" },
+  "files": ["lib", "cli.mjs", "server.mjs", "companies.json"],
+  "scripts": {
+    "start": "node cli.mjs serve",
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}

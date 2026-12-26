@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Store } from '../server/store.mjs';
 import { Room } from '../server/room.mjs';
 import { createApp } from '../server/index.mjs';
-import { blockedReason, fitScore, inventedNumbers, parseCommand, reviewProblem } from '../server/rules.mjs';
+import { blockedReason, fitScore, hasWord, inventedNumbers, parseCommand, reviewProblem } from '../server/rules.mjs';
 
 const until = async (fn) => { for (let i = 0; i < 400; i++) { if (fn()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(`timed out: ${fn}`); };
 const PEOPLE = [{ name: 'Asha R', role: 'Engineer', linkedin: 'https://www.linkedin.com/in/asha', email: 'asha@acme.com', emailStatus: 'checked' }, { name: 'Vik S', role: 'Lead', linkedin: null, email: null, emailStatus: 'none' }];
@@ -123,6 +123,12 @@ test('a review cannot invent a match, and code does the scoring', () => {
   assert.match(reviewProblem([r('AWS', 'missing', 'clear')], 'after', resume), /must be missing/);
   assert.match(reviewProblem([r('AWS', 'clear', 'clear', 'AWS Lambda')], 'now', resume), /word for word/);
   assert.match(reviewProblem([{ ...r('Node', 'clear', 'clear', 'Node.js'), proof: 'Node expert' }], 'after', resume), /tailored resume/);
+});
+
+test('exact job words are found the way a scanner does', () => {
+  const text = 'Full-stack work: REST API, PostgreSQL and Node.js. Mobile applications.';
+  for (const w of ['fullstack', 'Full Stack', 'REST APIs', 'Node.js', 'mobile application']) assert.ok(hasWord(text, w), w);
+  for (const w of ['SQL', 'NoSQL', 'AWS', 'Java', 'Node']) assert.ok(!hasWord(text, w), w);
 });
 
 test('prep before approval does not unlock the outreach agents', async (t) => {
