@@ -29,7 +29,7 @@ function Shortlist({ card, state }) {
   );
 }
 
-const EMAIL = { checked: '✅', unconfirmed: '⚠️ unconfirmed:', posted: 'From the job post:' };
+const EMAIL = { checked: '✅', unconfirmed: '⚠️ unconfirmed:', posted: 'From the job post:', published: 'Published by the company:' };
 const Address = ({ p, to }) => (to ? <span>{EMAIL[p.emailStatus]} {to}</span> : <span className="muted">No email found</span>);
 
 function People({ message, card, channel }) {

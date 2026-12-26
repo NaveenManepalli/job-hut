@@ -23,9 +23,9 @@ flowchart LR
 |---|---|---|
 | 0 | Inspect the repository | Done |
 | 1 | Improve Job Hut | Done |
-| 2 | Python foundation | Done. It does not collect jobs yet |
-| 3 | Greenhouse, Lever, Ashby in Python, compared with Node.js. Then Workable and career pages | Not started |
-| 4 | Finding companies, permitted job boards, scheduler | Not started |
+| 2 | Python foundation | Done |
+| 3 | Greenhouse, Lever, Ashby in Python, compared with Node.js. Then Workable and career pages | Done. All 13,776 shared jobs were the same as in Node.js. Career pages are off until the user turns them on |
+| 4 | Finding companies, permitted job boards, scheduler | Started. Done: updates on chosen days that download only what changed, a table of YC companies, finding careers pages, emails and job boards on their websites. YC's own site is not read: its terms forbid it. Not done: other job boards |
 | 5 | Classification, duplicates, freshness, search | Not started |
 | 6 | Job Hut searches through Job Fetch, with the built-in fetcher as fallback | Not started |
 | 7 | Final checks and retiring the Node.js fetcher | Not started |
@@ -37,7 +37,7 @@ flowchart LR
 | The Python app is its own project, next to `job-hut/` and not inside it | It must work, be downloaded and be published without Job Hut. The folder with the same name *inside* `job-hut/` is the older Node.js fetcher, which stays until Phase 7 |
 | Job Hut uses SQLite, built into Node.js 22.13 and newer | One user, one computer, nothing to install |
 | `room.json` and `tracker.json` stay the master copy; the database is filled from them | No risky change to existing data, and going back is easy. The database adds the history the files never kept |
-| Job Fetch uses SQLAlchemy and Alembic, SQLite by default | Runs without a database server. PostgreSQL is one setting away, but not tested yet |
+| Job Fetch uses SQLAlchemy and Alembic, SQLite by default | Runs without a database server. PostgreSQL is one setting away; the tests pass on both |
 | Its web requests use ordinary (not async) database calls | SQLite has no real async mode. FastAPI runs them in threads. Fetching from the internet will be async |
 | A failed agent is not started again by itself | Every run uses the user's Claude limit. "Try again" stays one click. Background tasks do retry by themselves, after 2, 10 and 30 minutes |
 | Seniority guessed from a title only changes the order | A job is never dropped because of a guess |

@@ -6,7 +6,7 @@
   "engines": { "node": ">=22.12" },
   "exports": { ".": "./lib/index.mjs", "./text": "./lib/text.mjs", "./server": "./server.mjs" },
   "bin": { "job-fetch-api": "cli.mjs" },
-  "files": ["lib", "cli.mjs", "server.mjs", "companies.json"],
+  "files": ["lib", "cli.mjs", "server.mjs", "companies.json", "yc-companies.json"],
   "scripts": {
     "start": "node cli.mjs serve",
     "test": "node --test \"test/*.test.mjs\""

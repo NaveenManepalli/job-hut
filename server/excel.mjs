@@ -38,7 +38,7 @@ export function trackerRows({ threads, tracker, people }) {
       const email = of('email'), linkedin = of('linkedin');
       const state = (e) => (e ? SENT[e.status] : t.stage === 'people' ? 'List not approved yet' : 'Not drafted');
       contacts.push({
-        company: t.company, role: t.title, name: p.name, position: p.role, email: p.email, emailCheck: { checked: 'Checked', posted: 'From the job post', unconfirmed: 'Not confirmed' }[p.emailStatus],
+        company: t.company, role: t.title, name: p.name, position: p.role, email: p.email, emailCheck: { checked: 'Checked', posted: 'From the job post', published: 'Published by the company', unconfirmed: 'Not confirmed' }[p.emailStatus],
         emailState: state(email), emailAt: email?.sentAt, followUps: email?.followUps || 0, followUp: email && due(email),
         linkedin: p.linkedin, linkedinState: state(linkedin), linkedinAt: linkedin?.sentAt, repliedAt: latest([email?.repliedAt, linkedin?.repliedAt]),
       });

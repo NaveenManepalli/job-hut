@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { tool, createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { descriptionFile } from '../scripts/search-jobs.mjs';
-import { htmlToText } from '../scripts/lib.mjs';
+import { searchYc, ycCompanies } from '../job-fetch-api/lib/yc.mjs';
+import { companyKey, htmlToText } from '../scripts/lib.mjs';
 import { slugify } from './store.mjs';
 import { NOTE_LIMIT, emailsIn, fitScore, hasWord, inventedNumbers, isHttpUrl, isLinkedInProfile, reviewProblem, shortLink, wordCount, wordScore } from './rules.mjs';
 import { script } from './scripts.mjs';
@@ -45,6 +46,13 @@ export function toolsFor(agent, ctx) {
     url: z.string().optional(), company: z.string().optional(), title: z.string().optional(),
   }, async ({ url, company, title }) => (await sh('check-posting', url ? ['--url', url] : ['--company', company || '', '--title', title || ''])).data);
 
+  const service = process.env.JOB_FETCH_API_URL;
+  const searchYcCompanies = define('search_yc_companies', "Search the saved list of companies funded by Y Combinator: what they do, website, careers page and the email they published. Not a complete list. Null means not known.", {
+    query: z.string().default('').describe('Words from the name, niche or category, e.g. "payments". Few words find more. Empty lists all'),
+    field: z.enum(['software', 'hardware', 'both']).optional(), year: z.number().int().optional().describe('The year YC funded it'),
+    hasEmail: z.boolean().optional(), hasCareers: z.boolean().optional(), page: z.number().int().min(1).max(100).default(1),
+  }, (q) => searchYc({ ...q, limit: 25, service }));
+
   const sets = {
     scout: () => (run.input.quick ? [
       checkPosting,
@@ -74,7 +82,7 @@ export function toolsFor(agent, ctx) {
         return 'Done. The thread opens now, and @resume starts in it.';
       }),
     ] : [
-      searchOne, checkPosting,
+      searchOne, searchYcCompanies, checkPosting,
       define('suggest_preferences', "Save what the resume suggests, used for any preference the user leaves empty.", {
         roles: z.array(z.string()).max(5), skills: z.array(z.string()).max(15), locations: z.array(z.string()).max(5), experience: z.string(),
       }, async (s) => { store.set({ suggested: s }); return 'Saved.'; }),
@@ -131,6 +139,13 @@ export function toolsFor(agent, ctx) {
       const remember = (email, patch) => email && emails.set(email.toLowerCase(), { ...emails.get(email.toLowerCase()), ...patch });
       return [
         define('save_research', 'Save research.md for this job.', { markdown: z.string().min(50) }, async ({ markdown }) => { store.writeJob(slug, 'research.md', markdown); facts.researched = true; return 'Saved.'; }),
+        define('company_contact', "The email address this job's company published on its own website, if it is a YC company we know. Free, so call it first.", {}, async () => {
+          const { companies } = await ycCompanies({ service });
+          const c = companies.find((x) => companyKey(x.name) === companyKey(store.thread(slug).company));
+          if (!c?.email || !c.emailPage) return 'No published address is known for this company.';
+          facts.saw(c.emailPage); remember(c.email, { published: c.emailPage });
+          return { company: c.name, website: c.website, email: c.email, kind: c.emailKind === 'jobs' ? 'for applicants' : 'general address', evidence: c.emailPage };
+        }),
         ...(hunter ? [
           define('hunter_domain', 'Hunter domain search. Once per job.', { domain: z.string() }, async ({ domain }) => {
             const { data } = await sh('hunter', ['domain', '--domain', domain, '--out', `jobs/${slug}/hunter.json`]);
@@ -162,7 +177,8 @@ export function toolsFor(agent, ctx) {
             if (p.linkedin && !isLinkedInProfile(p.linkedin)) throw new Error(`${p.name}: that is not a LinkedIn profile link; use null`);
             if (p.linkedin && !facts.seen(p.linkedin)) throw new Error(`${p.name}: copy the LinkedIn link exactly as a search result showed it, or use null`);
             const known = p.email && emails.get(p.email.toLowerCase());
-            if (p.email && !known) throw new Error(`${p.name}: only an email that Hunter returned can be saved; use null`);
+            if (p.email && !known) throw new Error(`${p.name}: only an email that Hunter or company_contact returned can be saved; use null`);
+            if (known?.published) return { ...p, emailStatus: 'published', evidence: known.published, note: 'Published by the company' };
             return { ...p, emailStatus: !p.email ? 'none' : known.status === 'valid' && !known.acceptAll ? 'checked' : 'unconfirmed' };
           });
           cards.push({ type: 'people', people: clean, status: 'waiting' });
@@ -265,11 +281,11 @@ export function toolsFor(agent, ctx) {
           if (address) {
             const typed = store.messages(slug).filter((m) => m.from === 'you').flatMap((m) => emailsIn(m.text));
             if (!typed.includes(address.trim().toLowerCase())) throw new Error('only an address that the user typed in this thread can be used');
-            Object.assign(p, { email: address.trim(), emailStatus: p.emailStatus === 'posted' ? 'posted' : 'unconfirmed' });
+            Object.assign(p, { email: address.trim(), emailStatus: p.emailStatus === 'posted' || (p.emailStatus === 'published' && p.email === address.trim()) ? p.emailStatus : 'unconfirmed' });
           }
           if (!p.email) throw new Error(`${p.name} has no email address, so do not write them an email; skip them`);
           // An application to the address in the job post has more to say than a referral request.
-          const [subjectMax, bodyMax] = p.emailStatus === 'posted' ? [16, 180] : [8, 120];
+          const [subjectMax, bodyMax] = ['posted', 'published'].includes(p.emailStatus) ? [16, 180] : [8, 120];
           if (wordCount(subject) >= subjectMax) throw new Error(`the subject must be under ${subjectMax} words`);
           if (wordCount(body) >= bodyMax) throw new Error(`${wordCount(body)} words; keep the body under ${bodyMax}`);
           const { data: link } = await sh('links', ['gmail', '--to', p.email, '--subject', subject, '--body', body]);

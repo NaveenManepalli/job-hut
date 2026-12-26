@@ -20,6 +20,7 @@ Then open <http://localhost:4320/jobs?q=backend+engineer&location=Bengaluru>. Th
 |---|---|
 | `GET /jobs` | Matching jobs, best first |
 | `GET /jobs/{id}` | One job with its full description |
+| `GET /yc-companies` | Companies funded by Y Combinator: `q`, `category`, `field`, `year`, `email=true`, `careers=true`, `limit`, `page` |
 | `GET /companies` | The companies covered, and when each was last read |
 
 Filters for `/jobs`:
@@ -69,6 +70,16 @@ node cli.mjs add https://jobs.lever.co/acme --name "Acme"
 ```
 
 This checks the board and adds it to `companies.json`.
+
+## YC companies
+
+`yc-companies.json` holds 154 companies funded by Y Combinator, mostly older and better known ones: a small part of all of them. The names and descriptions come from Wikidata (CC0), and the careers pages and email addresses from what the companies publish on their own websites (26 December 2026). Missing means not known. YC's own website is not read, because its terms forbid robots and scraping.
+
+```
+node cli.mjs yc "payments"
+```
+
+Searching it never uses the internet. This list doesn't update itself. The separate Python Job Fetch service keeps it up to date, and Job Hut uses that newer list when `JOB_FETCH_API_URL` is set and the service runs.
 
 ## Settings
 

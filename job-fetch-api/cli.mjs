@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// job-fetch-api serve | refresh | search "backend engineer" [--location Pune] [--remote] | add <careers page link> --name "Acme"
+// job-fetch-api serve | refresh | search "backend engineer" [--location Pune] [--remote] | yc "payments" | add <careers page link> --name "Acme"
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { COMPANIES_FILE, companyFromUrl, createJobFetch, fetchBoard } from './lib/index.mjs';
+import { COMPANIES_FILE, companyFromUrl, createJobFetch, fetchBoard, searchYc } from './lib/index.mjs';
 import { inIndia } from './lib/match.mjs';
 import { createServer } from './server.mjs';
 
@@ -36,6 +36,7 @@ const commands = {
     const r = await jobs.refresh(); if (r.read || r.failed.length) told(r);
     console.log(JSON.stringify(await jobs.search({ query: text, location: o.location, remote: o.remote, days: Number(o.days) || undefined, limit: Number(o.limit) || 20 }), null, 2));
   },
+  async yc() { console.log(JSON.stringify(await searchYc({ query: text, limit: Number(o.limit) || 20 }), null, 2)); },
   async add() {
     const found = companyFromUrl(text);
     if (!found || !o.name) throw new Error('use: add <Greenhouse, Lever or Ashby careers page link> --name "Company name"');
@@ -50,6 +51,6 @@ const commands = {
   },
 };
 try {
-  if (!Object.hasOwn(commands, command)) throw new Error(`unknown command "${command}". Use serve, refresh, search or add`);
+  if (!Object.hasOwn(commands, command)) throw new Error(`unknown command "${command}". Use serve, refresh, search, yc or add`);
   await commands[command]();
 } catch (e) { console.error(`Error: ${e.message}`); process.exitCode = 1; }

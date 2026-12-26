@@ -101,7 +101,7 @@ The code can't check every sentence. Read the resume before you approve it.
 | `scripts/` | Helper scripts. Each one also runs on its own, e.g. `node scripts/tracker.mjs jobs` |
 | `server/` | The room: approvals, agents, web server |
 | `web/` | The page |
-| `job-fetch-api/` | The built-in job fetcher (Node.js), used for every search |
+| `job-fetch-api/` | The built-in job fetcher (Node.js), used for every search, and a saved list of YC companies. Ask @scout, e.g. "which YC companies work on payments?" |
 | `workspace/` | Your data: `jobs/<company>-<role>/`, `tracker.json`, `room.json`, `jobhut.db` (history), `backups/`. Never committed |
 
 `npm test` runs the tests. `npm run dev` runs the page with live reload next to `npm start`.

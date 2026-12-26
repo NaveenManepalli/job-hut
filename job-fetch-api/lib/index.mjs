@@ -8,6 +8,7 @@ import { level, matchesLocation, openToIndia, relevance } from './match.mjs';
 
 export { asksTooMuch, experience } from './experience.mjs';
 
+export { searchYc, ycCompanies } from './yc.mjs';
 export { BOARDS, companyFromUrl, fetchBoard } from './boards.mjs';
 export const COMPANIES_FILE = path.join(import.meta.dirname, '..', 'companies.json');
 
