@@ -23,7 +23,7 @@ const LABEL = {
   open_pasted_job: () => 'Opening the thread', post_review: () => 'Reviewing your current resume', search_jobs: (i) => `Searching jobs: ${i.query}, ${i.remote ? 'remote' : i.location}`, check_posting: () => 'Checking the job posting',
   post_shortlist: () => 'Writing the shortlist', open_job_thread: () => 'Opening the thread', save_research: () => 'Saving the research',
   hunter_domain: () => 'Looking up work emails', hunter_find: () => 'Looking up an email', hunter_verify: () => 'Checking an email', save_people: () => 'Writing the people list',
-  write_resume: () => 'Making the PDF', submit_resume: () => 'Finishing the resume', save_email_draft: (i) => `Drafting an email to ${i.person}`,
+  write_resume: () => 'Making the PDF', score_tailored: () => 'Scoring the tailored resume', submit_resume: () => 'Finishing the resume', save_email_draft: (i) => `Drafting an email to ${i.person}`,
   save_follow_up: () => 'Drafting a follow-up', save_linkedin_draft: (i) => `Drafting a note to ${i.person}`,
 };
 

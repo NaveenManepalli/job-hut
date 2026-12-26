@@ -118,11 +118,11 @@ test('a review cannot invent a match, and code does the scoring', () => {
   const r = (requirement, now, after, evidence = '', must = true) => ({ requirement, now, after, evidence, must });
   const resume = 'Built APIs in Node.js and\nReact at Demo Labs';
   const good = [r('Node', 'clear', 'clear', 'Node.js'), r('React', 'weak', 'clear', 'and React at'), r('AWS', 'missing', 'missing', '', false)];
-  assert.equal(reviewProblem(good, resume), null);
+  assert.equal(reviewProblem(good, 'now', resume), null);
   assert.deepEqual([fitScore(good, 'now'), fitScore(good, 'after')], [60, 80]);
-  assert.match(reviewProblem([r('AWS', 'missing', 'clear')], resume), /cannot add it/);
-  assert.match(reviewProblem([r('AWS', 'clear', 'clear', 'AWS Lambda')], resume), /word for word/);
-  assert.match(reviewProblem([r('Node', 'clear', 'weak', 'Node.js')], resume), /weaker/);
+  assert.match(reviewProblem([r('AWS', 'missing', 'clear')], 'after', resume), /must be missing/);
+  assert.match(reviewProblem([r('AWS', 'clear', 'clear', 'AWS Lambda')], 'now', resume), /word for word/);
+  assert.match(reviewProblem([{ ...r('Node', 'clear', 'clear', 'Node.js'), proof: 'Node expert' }], 'after', resume), /tailored resume/);
 });
 
 test('prep before approval does not unlock the outreach agents', async (t) => {

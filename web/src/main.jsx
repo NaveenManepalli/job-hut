@@ -56,7 +56,8 @@ function Message({ m, state, go }) {
   );
 }
 
-function Composer({ channel, thread }) {
+function Composer({ channel, thread, scored }) {
+  const unscored = thread && !scored && ['resume_review', 'outreach', 'sending'].includes(thread.stage);
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -66,7 +67,7 @@ function Composer({ channel, thread }) {
     try { await send('messages', { channel, text }); setText(''); } catch (e) { setError(e.message); }
     setBusy(false);
   };
-  const quick = thread ? (thread.stage === 'sending' ? ['@prep they replied, interview Friday', '@prep mock interview', '@email follow-ups'] : []) : ['@scout find me jobs', '@email follow-ups'];
+  const quick = unscored ? ['@resume score my resume for this job'] : thread ? (thread.stage === 'sending' ? ['@prep they replied, interview Friday', '@prep mock interview', '@email follow-ups'] : []) : ['@scout find me jobs', '@email follow-ups'];
   return (
     <form className="composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       {!text && quick.length > 0 && <div className="options">{quick.map((q) => <button type="button" className="chip" key={q} onClick={() => setText(q)}>{q}</button>)}</div>}
@@ -115,7 +116,7 @@ function Channel({ state, channel, go }) {
         {messages.map((m) => <Message key={m.id} m={m} state={state} go={go} />)}
         <div aria-live="polite">{runs.map((r) => <div className="msg run" key={r.id}><Avatar who={r.agent} busy={r.status === 'working'} /><p className="grow"><strong>{AGENTS[r.agent].name}</strong><span className="sub">{r.activity}</span></p><Action className="quiet" run={() => send('stop', { runId: r.id })}>Stop</Action></div>)}</div>
       </div>
-      <Composer key={channel} channel={channel} thread={thread} />
+      <Composer key={channel} channel={channel} thread={thread} scored={state.messages.some((m) => m.channel === channel && m.card?.type === 'review')} />
     </main>
   );
 }

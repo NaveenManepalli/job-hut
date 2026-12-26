@@ -39,7 +39,7 @@ docker compose up --build
 1. Drop in your resume (PDF).
 2. Fill in what you want, or leave fields empty to go by your resume. Click **Search jobs**.
 3. Pick jobs from the shortlist. Each one gets its own thread.
-4. In the thread, approve the people list, then the resume.
+4. In the thread, approve the people list, then the resume. You see a score for your current resume and one for the tailored resume. For a job you started earlier, type `@resume score my resume for this job`.
 5. Send the drafts yourself, and mark them as sent.
 6. Set each job's status (Applied, Interviewing, Rejected, Offer) at the top of its thread. **Tracker > Download Excel** gives you every job, link, contact, date and response in one file. It is a copy: download it again after changes, and edits made in Excel don't come back into Job Hut.
 
@@ -70,7 +70,7 @@ The agents are told these rules, and the server also checks them, so a wrong ans
 - @email starts only when somebody has an email address. Otherwise only LinkedIn notes are written.
 - A connection note is at most 200 characters, LinkedIn's limit for free accounts, and carries your portfolio link if you saved one.
 - An email address is saved only if Hunter returned it or you typed it in the thread. A profile link is saved only if a search showed it.
-- The review's percentages are worked out by code from its requirement table. Each match must quote your real resume, and a missing skill stays missing.
+- Both scores are worked out by code from one requirement table. Each match must quote the resume being scored, the tailored one is scored after it is written, and a skill missing from your real resume stays missing.
 - A resume must be one page. A number that isn't in your real resume is rejected.
 - Every job search includes a remote search.
 - At most 2 follow-ups per person, and none after a reply or once a job is interviewing, rejected or offered.

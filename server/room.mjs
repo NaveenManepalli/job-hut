@@ -111,7 +111,7 @@ export class Room {
     if (job.quick) {
       const [contact] = store.people(job.slug);
       store.post({ channel: job.slug, from: 'scout', text: `**${job.company} – ${job.title}**\n\n${summary}\n\n${[job.url && `[Job post](${job.url})`, contact ? `Apply to: ${contact.email}` : 'No email address in the post'].filter(Boolean).join(' · ')}\n\n@resume please review my resume for this job, then tailor it.` });
-      return void this.start('resume', job.slug, { quick: true, task: 'Follow A PASTED JOB: review the current resume first with post_review, then tailor it.', expects: 'resume' });
+      return void this.start('resume', job.slug, { quick: true, task: 'Follow A PASTED JOB: score the current resume first with post_review, then tailor it and score the result.', expects: 'resume' });
     }
     store.post({ channel: job.slug, from: 'scout', text: `**${job.company} – ${job.title}**\n\n${summary}\n\n[Job post](${job.url})\n\n@research please research this job.` });
     this.start('research', job.slug, { task: 'Research this job: company summary and people to ask for a referral.', expects: 'people' });
@@ -258,7 +258,7 @@ export class Room {
       if (t.quick && store.readJob(slug, 'resume.pdf') !== null) return this.outreach(slug, people.filter((p) => p.emailStatus !== 'posted'), 'You approved the list.');
       store.setThread(slug, { stage: 'resume' });
       this.say(slug, `You approved the list (${people.length} ${people.length === 1 ? 'person' : 'people'}). @resume is next.`);
-      return void this.start('resume', slug, { task: 'Tailor the resume to this job.', expects: 'resume' });
+      return void this.start('resume', slug, { task: 'Score the current resume for this job, then tailor it and score the result.', expects: 'resume' });
     }
     m.card.status = 'approved';
     store.updateMessage(m);

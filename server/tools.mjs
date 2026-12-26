@@ -1,8 +1,10 @@
 // What each agent can do. Agents have no shell and no file access: only these tools, plus web search.
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tool, createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { descriptionFile } from '../scripts/search-jobs.mjs';
+import { htmlToText } from '../scripts/lib.mjs';
 import { slugify } from './store.mjs';
 import { NOTE_LIMIT, emailsIn, fitScore, inventedNumbers, isHttpUrl, isLinkedInProfile, reviewProblem, shortLink, wordCount } from './rules.mjs';
 import { script } from './scripts.mjs';
@@ -165,42 +167,63 @@ export function toolsFor(agent, ctx) {
     },
 
     resume: () => [
-      define('post_review', "Review the user's CURRENT resume against this job, before tailoring. The room works out the scores from your table.", {
+      define('post_review', "Score the user's CURRENT resume against this job, before tailoring. The room works out the score from your table.", {
         requirements: z.array(z.object({
           requirement: z.string().describe('One thing the job asks for, under 10 words'), must: z.boolean().describe('true for a must-have, false for nice-to-have'),
           now: z.enum(['clear', 'weak', 'missing']).describe('In the current resume: clear = a recruiter sees it at once; weak = there, but buried, vague or partial; missing = not there'),
-          after: z.enum(['clear', 'weak', 'missing']).describe('Once honestly tailored. Something missing stays missing; partial experience stays weak'),
           evidence: z.string().describe('The words in the Resume document that show it, copied exactly. Empty when missing'),
         })).min(3).max(12),
         verdict: z.string().describe('2 to 3 plain sentences as the person hiring for this job: would you shortlist the current resume, and why or why not'),
-        advantage: z.string().describe('1 to 2 sentences: what tailoring really improves here and what it cannot fix. If the gain is small, say so'),
+        advantage: z.string().describe('1 to 2 sentences: what tailoring can really improve here and what it cannot fix. If the gain is small, say so'),
       }, async ({ requirements, verdict, advantage }) => {
-        const problem = reviewProblem(requirements, store.state.resume?.text || '');
+        const problem = reviewProblem(requirements, 'now', store.state.resume?.text || '');
         if (problem) throw new Error(problem);
         for (const m of store.messages(slug)) if (m.card?.type === 'review' && m.card.status !== 'replaced') { m.card.status = 'replaced'; store.updateMessage(m); }
-        const card = { type: 'review', requirements, verdict, advantage, now: fitScore(requirements, 'now'), after: fitScore(requirements, 'after') };
+        const card = { type: 'review', requirements, verdict, advantage, now: fitScore(requirements, 'now'), resume: resumeId() };
         // Posted at once, so the user can read it while the resume is being made.
         store.post({ channel: slug, from: 'resume', card });
-        facts.reviewed = true;
-        return `Posted: ${card.now} now, ${card.after} expected after tailoring. Now make the tailored resume deliver exactly that.`;
+        facts.score = null;
+        return `Posted: the current resume scores ${card.now}.`;
       }),
       define('write_resume', 'Save resume.html and render resume.pdf. Returns the page count. Must be complete HTML based on the template.', { html: z.string().min(500) }, async ({ html }) => {
-        facts.pages = null;
-        if (run.input.quick && !facts.reviewed) throw new Error('call post_review first');
+        facts.pages = null; facts.score = null;
+        if (!currentReview()) throw new Error('call post_review first, so the user has a score for the current resume');
         if (/\{\{\w+\}\}/.test(html)) throw new Error('some {{PLACEHOLDERS}} from the template are still there');
         const invented = inventedNumbers(html, store.state.resume?.text || '');
         if (invented.length) throw new Error(`these numbers are not in the user's resume: ${invented.join(', ')}. Use the resume's own numbers, written the same way`);
         // A draft is kept apart until it is submitted, so an approved PDF is never half-replaced.
         store.writeJob(slug, 'draft.html', html);
         facts.pages = (await sh('make-pdf', [store.jobPath(slug, 'draft.html')])).data.pages;
-        return facts.pages === 1 ? 'One page. You can submit it.' : `${facts.pages} pages. Cut it to one page and write it again.`;
+        return facts.pages === 1 ? 'One page. Now call score_tailored.' : `${facts.pages} pages. Cut it to one page and write it again.`;
+      }),
+      define('score_tailored', 'Score the TAILORED resume as it was really written, against the same requirements as post_review. Scores the version you just wrote, or else the saved one.', {
+        items: z.array(z.object({
+          requirement: z.string().describe('Exactly as in post_review'),
+          shown: z.enum(['clear', 'weak', 'missing']).describe('Same meaning as in post_review. Partial experience stays weak, however well it is worded'),
+          evidence: z.string().describe('The words in the tailored resume that show it, copied exactly. Empty when missing'),
+        })).min(3).max(12),
+      }, async ({ items }) => {
+        const m = currentReview();
+        if (!m) throw new Error('call post_review first');
+        const html = store.readJob(slug, facts.pages === 1 ? 'draft.html' : 'resume.html');
+        if (!html) throw new Error('there is no tailored resume yet');
+        const same = (x, y) => x.trim().toLowerCase() === y.trim().toLowerCase();
+        const requirements = m.card.requirements.map((r) => { const i = items.find((x) => same(x.requirement, r.requirement)); return i && { ...r, after: i.shown, proof: i.evidence }; });
+        if (requirements.includes(undefined) || items.length !== requirements.length) throw new Error(`score exactly these requirements: ${m.card.requirements.map((r) => r.requirement).join(' | ')}`);
+        const problem = reviewProblem(requirements, 'after', htmlToText(html));
+        if (problem) throw new Error(problem);
+        facts.score = { requirements, now: m.card.now, after: fitScore(requirements, 'after') };
+        if (facts.pages !== 1) { showScore(m, facts.score); const last = store.lastCard(slug, 'resume'); if (last) { last.card.score = short(facts.score); store.updateMessage(last); } }
+        return `The current resume scores ${facts.score.now}, the tailored one ${facts.score.after}.${facts.pages === 1 ? ' If something the user really has is still weak because of how it is written, improve it and score again. Otherwise call submit_resume.' : ''}`;
       }),
       define('submit_resume', 'Post the finished one-page PDF for approval.', {
         changes: z.array(z.string()).min(1).max(6), gaps: z.array(z.string()).describe('Job requirements the resume does not meet'),
       }, async ({ changes, gaps }) => {
         if (facts.pages !== 1) throw new Error('write_resume must succeed with exactly one page first');
+        if (!facts.score) throw new Error('call score_tailored first');
         for (const ext of ['html', 'pdf']) fs.copyFileSync(store.jobPath(slug, `draft.${ext}`), store.jobPath(slug, `resume.${ext}`));
-        cards.push({ type: 'resume', changes, gaps, url: store.thread(slug).url, status: 'waiting', version: Date.now() });
+        showScore(currentReview(), facts.score);
+        cards.push({ type: 'resume', changes, gaps, score: short(facts.score), url: store.thread(slug).url, status: 'waiting', version: Date.now() });
         return 'The PDF, changes, gaps and apply link will appear under your message. Do not repeat them in text.';
       }),
     ],
@@ -275,6 +298,11 @@ export function toolsFor(agent, ctx) {
     ],
   };
 
+  /** A score only counts for the resume it was made from. */
+  function resumeId() { return createHash('sha1').update(store.state.resume?.text || '').digest('hex').slice(0, 12); }
+  function currentReview() { const m = store.lastCard(slug, 'review'); return m?.card.resume === resumeId() ? m : null; }
+  function showScore(m, { requirements, after }) { Object.assign(m.card, { requirements, after }); store.updateMessage(m); }
+  function short({ now, after, requirements }) { return { now, after, missing: requirements.filter((r) => r.must && r.after === 'missing').map((r) => r.requirement) }; }
   /** Rewriting a draft in the same run replaces it. */
   function put(card) {
     const i = cards.findIndex((c) => c.entryId === card.entryId);

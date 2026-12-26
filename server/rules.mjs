@@ -42,13 +42,13 @@ export const shortLink = (url) => (url || '').replace(/^https?:\/\/(www\.)?/i, '
 export const emailsIn = (text) => (text.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map((e) => e.toLowerCase());
 const letters = (s) => s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '');
 const SHOWN = { missing: 0, weak: 0.5, clear: 1 };
-/** Checks a resume review against the real resume. Returns what is wrong with it, or null. */
-export function reviewProblem(requirements, resume) {
-  const text = letters(resume);
+/** Checks one side of a score table (now: the real resume, after: the tailored one) against that resume's text. Returns what is wrong, or null. */
+export function reviewProblem(requirements, when, text) {
+  const all = letters(text);
   for (const r of requirements) {
-    if (r.now === 'missing' && r.after !== 'missing') return `"${r.requirement}" is not in the resume, so tailoring cannot add it: after must be missing`;
-    if (SHOWN[r.after] < SHOWN[r.now]) return `"${r.requirement}": tailoring should not make it weaker`;
-    if (r.now !== 'missing' && (letters(r.evidence).length < 2 || !text.includes(letters(r.evidence)))) return `"${r.requirement}": the evidence must be copied word for word from the Resume document`;
+    if (when === 'after' && r.now === 'missing' && r.after !== 'missing') return `"${r.requirement}" is not in the user's real resume, so it must be missing. If the tailored resume claims it, take it out`;
+    const quote = letters((when === 'now' ? r.evidence : r.proof) || '');
+    if (r[when] !== 'missing' && (quote.length < 2 || !all.includes(quote))) return `"${r.requirement}": the evidence must be copied word for word from the ${when === 'now' ? 'Resume document' : 'tailored resume'}`;
   }
   return null;
 }
